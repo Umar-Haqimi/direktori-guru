@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { config } from '../../../config.js'
 import { admin, api, appRow, audits, db, mkUser, roleQ, sessionFor, sha256Hex, validApp } from './helpers.js'
 
 const kelas = () => db.get("SELECT * FROM apps WHERE client_id = 'kawalan-kelas'")
@@ -141,6 +142,15 @@ describe('redirect URIs (trap 12)', () => {
     'https://example.my\\@evil.my/cb',
     'http://localhost:5173/cb', // dev off
     'http://127.0.0.1:5173/cb', // dev off
+    'HTTPS://example.my/cb',
+    'data:text/html,<script>1</script>',
+    'https://:@good.example.my/cb',
+    'https://@good.example.my/cb',
+    'https:///evil.my/cb',
+    'https://example.my/cb\u0000x',
+    'https://example.my/cb\u0007',
+    'https://example.my\\evil.my/cb',
+    `${config.issuer}/cb`,
   ]
   for (const uri of bad) {
     test(`rejects redirect ${JSON.stringify(uri)} on a non-dev app`, async () => {
@@ -152,9 +162,17 @@ describe('redirect URIs (trap 12)', () => {
     })
   }
 
+  test('isValidRedirectUri rejects a trailing space and the other malformed forms directly', async () => {
+    const { isValidRedirectUri } = await import('../../../routes/admin/apps.js')
+    for (const u of ['https://example.my/cb ', ' https://example.my/cb', 'https://example.my/cb\u0000', 'HTTPS://example.my/cb', 'data:text/html,x', 'https://:@good.my/cb', 'https:///evil.my/cb', `${config.issuer}/cb`]) {
+      assert.equal(isValidRedirectUri(u, false), false, JSON.stringify(u))
+    }
+    assert.equal(isValidRedirectUri('https://ok.example.my/cb', false), true)
+  })
+
   test('post_logout URIs follow the same rules', async () => {
     const { token } = await admin()
-    for (const uri of ['http://example.my/', 'https://example.my/*', 'https://example.my/#x', 'http://localhost:5173/']) {
+    for (const uri of [`${config.issuer}/`, 'https:///evil.my/', 'http://example.my/', 'https://example.my/*', 'https://example.my/#x', 'http://localhost:5173/']) {
       const r = await api('POST', '/api/admin/apps', { cookie: token, body: validApp({ postLogoutRedirectUris: [uri] }) })
       assert.equal(r.status, 422, uri)
       assert.equal(r.body.code, 'bad_redirect_uri')
@@ -258,6 +276,7 @@ describe('secret, activate, deactivate', () => {
     const a = (await audits('app.secret_rotated')).find((x) => x.target_id === String(id))
     assert.ok(a && a.app_id === id)
     assert.ok(!a.detail.includes(rot.body.clientSecret) && !a.detail.includes(row.secret_hash))
+    assert.equal(JSON.parse(a.detail).first, false) // the key survives the audit scrub
   })
 
   test('first secret on a seeded app lets it activate', async () => {
@@ -265,6 +284,7 @@ describe('secret, activate, deactivate', () => {
     const k = await db.get("SELECT * FROM apps WHERE client_id = 'laporan'")
     const s = await api('POST', `/api/admin/apps/${k.id}/secret`, { cookie: token })
     assert.equal(s.status, 200)
+    assert.equal(JSON.parse((await audits('app.secret_rotated')).filter((x) => x.target_id === String(k.id)).at(-1).detail).first, true)
     assert.equal((await appRow(k.id)).active, 0) // generating does not activate
     const on = await api('POST', `/api/admin/apps/${k.id}/activate`, { cookie: token })
     assert.equal(on.status, 200)

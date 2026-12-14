@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS users (
   passkey_nudge_at TEXT,
   created_at TEXT NOT NULL,
   last_login_at TEXT,
-  disabled_at TEXT
+  disabled_at TEXT,
+  origin TEXT NOT NULL DEFAULT 'directory' CHECK (origin IN ('directory','import'))
 );
 CREATE TABLE IF NOT EXISTS passkeys (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -243,7 +244,8 @@ CREATE TABLE IF NOT EXISTS users (
   passkey_nudge_at VARCHAR(30),
   created_at VARCHAR(30) NOT NULL,
   last_login_at VARCHAR(30),
-  disabled_at VARCHAR(30)
+  disabled_at VARCHAR(30),
+  origin VARCHAR(16) NOT NULL DEFAULT 'directory' CHECK (origin IN ('directory','import'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS passkeys (
   id INT AUTO_INCREMENT PRIMARY KEY,

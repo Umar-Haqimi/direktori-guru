@@ -221,3 +221,32 @@ On SQLite every transaction runs under `BEGIN IMMEDIATE` through the adapter que
 
 ### D-APP-12 — Session expiry keeps the OIDC interaction (W3 gate, orchestrator)
 The global 401 handler in `App.jsx` now carries `?uid=` through to `/log-masuk`, so an expiry in the middle of an app sign-in no longer loses the interaction (D-OIDC-15 follow-up a).
+
+### D-KIT-1 — Client kit API shape (W4, from T14)
+`client-kit/lib/directory-client.js` does not keep per-user state and works with any framework. That replaces the `start(c)/callback(c)/logoutUrl()` sketch in SPEC §5.4.
+- `createDirectoryClient(opts | configFromEnv())`
+- `start({next})` → `{url, pending}`. The app keeps `pending` in its own session.
+- `callback(url, pending)` → `{claims, tokens, next}`
+- `recheck({refreshToken})` → `{status: 'ok'|'signed_out'|'unreachable', ...}`. The app must store the rotated refresh token.
+- `logout({refreshToken, idToken})` is async: it revokes, then returns `{url, revoked}`.
+
+Env vars are `DIRECTORY_ISSUER`, `DIRECTORY_CLIENT_ID` and the like, as in SPEC. The default scope is `openid profile roles` (no offline_access, D-OIDC-8). Classification:
+- `signed_out` comes only from `invalid_grant` or a missing refresh token.
+- `unreachable` covers network errors, timeouts, 5xx, 408 and 429.
+- Anything else throws.
+
+Single-flight works per refresh token inside one process. If an app runs more than one instance, it must serialise rechecks per session itself. T15's guides document this shape.
+
+### D-IMP-1 — Import contract changes (W4, from the T13 review)
+- **Check order.** The import code is validated before the file is parsed (IMPORT_FORMAT §4 updated). `bundle_already_imported` can't be reached through the normal flow, because the code is consumed first; the UNIQUE(app_id, file_sha256) insert is the backstop.
+- **Row validation.** Bundle rows are validated beyond the Zod schema, as listed in IMPORT_FORMAT §4 step 4: bounded argon2 parameters, valid dates that are not in the future, and length and count caps. The reason is that a crafted PHC with m=4 GiB would make a single unauthenticated sign-in allocate 4 GiB.
+- **Account origin.** New column `users.origin` ('directory' | 'import', default 'directory'). Accounts created by an import, or by a leftover "Cipta akaun baharu", get `origin='import'`.
+  - **Merged** means the matched account has `origin='import'`.
+  - Accounts created in the directory are only ever **linked**. Their credentials are never touched by an import (API §6.5).
+- **Credential shield.** An import, or a leftover link, never changes the credentials of anyone who holds any `direktori` role or any protected role, whoever the importer is. It still links the account and grants the app role.
+- **Legacy-id match.** Matching by legacy id also requires an equal username or `namesMatch`. Otherwise the row becomes a leftover with `name_mismatch`.
+- **Temporary passwords.** Imported temp passwords (`must_change_password`) get `temp_password_expires_at = now + TEMP_PASSWORD_DAYS`.
+- **Audit.** Imported or created accounts write `user.created {via:'import', clientId}`. Credential replacement writes `user.updated {via:'import', clientId, password, totp}`. Both are written in the transaction.
+- **No slip on "Cipta akaun baharu".** It returns `{leftover, user}` and no slip, because the account keeps its imported credentials.
+- **Leftover resolution.** Stored as `linked:<id>`, `created:<id>` or `ignored`. `payload_enc` is cleared when a leftover is resolved.
+- **Export scripts.** There is one per app: `client-kit/scripts/export-kawalan-kelas.js` and `client-kit/scripts/export-laporan.js`, used as `IMPORT_CODE=… node <script> [--out /tmp/<client>.bundle]`. They replace `export-for-directory.js` from SPEC §2.1, §5.4 and M6. Laporan is a Node app, not FastAPI.

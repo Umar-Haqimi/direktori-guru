@@ -105,6 +105,45 @@ describe('LoginPage', () => {
     expect(await screen.findByText(/Akaun anda belum diberi akses ke Kawalan Kelas/)).toBeInTheDocument()
   })
 
+  it('no_access on finish aborts the interaction once and offers the way back to the app', async () => {
+    const user = userEvent.setup()
+    const { calls } = mockApi({
+      'GET /auth/me': notAuthed,
+      'GET /interaction/abc/details': details(),
+      'POST /auth/password': { stage: 'full' },
+      'POST /interaction/abc/finish': json(403, { detail: 'x', code: 'no_access' }),
+      'POST /interaction/abc/abort': { redirectTo: 'https://kelas.example.my/cb?error=access_denied' },
+    })
+    page('/log-masuk?uid=abc')
+    await fillPassword(user)
+    const back = await screen.findByRole('link', { name: /Kembali ke Kawalan Kelas/ })
+    expect(back).toHaveAttribute('href', 'https://kelas.example.my/cb?error=access_denied')
+    expect(calls.filter((c) => c.path === '/interaction/abc/abort')).toHaveLength(1)
+  })
+
+  it('NoAccessPage without a uid does not call abort', async () => {
+    const { calls } = mockApi({})
+    page('/tiada-akses?app=Laporan')
+    expect(await screen.findByText(/Laporan/)).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('403 wrong_stage on finish refetches me and shows the step that is due', async () => {
+    const user = userEvent.setup()
+    let meCalls = 0
+    mockApi({
+      'GET /auth/me': () => (++meCalls === 1 ? notAuthed() : { stage: 'password_ok', amr: ['pwd'] }),
+      'GET /interaction/abc/details': details(),
+      'POST /auth/password': { stage: 'full' },
+      'POST /interaction/abc/finish': json(403, { detail: 'Langkah belum selesai.', code: 'wrong_stage' }),
+    })
+    page('/log-masuk?uid=abc')
+    await fillPassword(user)
+    await waitFor(() => expect(meCalls).toBeGreaterThan(1))
+    expect(await screen.findByText('Masukkan kod pengesah')).toBeInTheDocument()
+    expect(screen.queryByText('Langkah belum selesai.')).not.toBeInTheDocument()
+  })
+
   it('without uid, goes to the safe next path (and ignores an open redirect)', async () => {
     const user = userEvent.setup()
     mockApi({ 'GET /auth/me': notAuthed, 'POST /auth/password': { stage: 'full' } })
