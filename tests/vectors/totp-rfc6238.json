@@ -1,0 +1,39 @@
+{
+  "source": "RFC 6238 Appendix B (SHA-1, 8 digits, secret = ASCII \"12345678901234567890\")",
+  "secret_ascii": "12345678901234567890",
+  "secret_base32": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+  "digits": 8,
+  "period": 30,
+  "vectors": [
+    {
+      "t": 59,
+      "code": "94287082"
+    },
+    {
+      "t": 1111111109,
+      "code": "07081804"
+    },
+    {
+      "t": 1111111111,
+      "code": "14050471"
+    },
+    {
+      "t": 1234567890,
+      "code": "89005924"
+    },
+    {
+      "t": 2000000000,
+      "code": "69279037"
+    },
+    {
+      "t": 20000000000,
+      "code": "65353130"
+    }
+  ],
+  "six_digit": {
+    "t": 1700000000,
+    "step": 56666666,
+    "code": "921300",
+    "note": "6-digit code at t=1700000000 s (epoch in SECONDS) — cross-checked with a node:crypto HOTP"
+  }
+}

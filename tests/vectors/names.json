@@ -1,0 +1,55 @@
+{
+  "source": "SPEC §2.2 trap 8 / §7.1: normalised full names must match for a username link",
+  "must_link": [
+    [
+      "Ahmad Zaki bin Ali",
+      "AHMAD ZAKI B. ALI"
+    ],
+    [
+      "Siti Aminah binti Yusof",
+      "siti  aminah bt. yusof"
+    ],
+    [
+      "Siti Aminah binti Yusof",
+      "Siti Aminah Bt Yusof"
+    ],
+    [
+      "Nur Aisyah Binti Kamal",
+      "nur aisyah binti kamal"
+    ],
+    [
+      "  Lim   Wei Ming ",
+      "Lim Wei Ming"
+    ],
+    [
+      "Muhammad Hafiz bin Rahman",
+      "Muhammad Hafiz B Rahman"
+    ],
+    [
+      "Nurul Huda binti Ismail",
+      "NURUL HUDA BT ISMAIL"
+    ]
+  ],
+  "must_not_link": [
+    [
+      "Ahmad Zaki",
+      "Ahmad Fauzi"
+    ],
+    [
+      "Ahmad Zaki bin Ali",
+      "Ahmad Zaki bin Abu"
+    ],
+    [
+      "Siti Aminah",
+      "Siti Aminah binti Yusof"
+    ],
+    [
+      "Lim Wei Ming",
+      "Lim Wei Min"
+    ],
+    [
+      "Ali bin Abu",
+      "Abu bin Ali"
+    ]
+  ]
+}

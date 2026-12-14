@@ -1,0 +1,40 @@
+{
+  "source": "docs/IMPORT_FORMAT.md §3; generated with node:crypto directly (independent of lib/bundle.js)",
+  "code": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+  "salt_hex": "000102030405060708090a0b0c0d0e0f",
+  "iv_hex": "a0a1a2a3a4a5a6a7a8a9aaab",
+  "file": "{\"v\":1,\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"iv\":\"oKGio6Slpqeoqaqr\",\"tag\":\"9OnOL1hts5UN9aElRERoAg\",\"data\":\"rQR7muh_rw4ukfbshQoFhjrrAhDLI-ye8HvaDChv3hzkro7_heo3tNwBiwYTSjUX11TjQJ7NYYEeux_NbC4TQ1RrDk10PJO58euscWY8_LGreKLJEPXm57X06xspTWNbwcW0aRoSeEFbtnUAqLBy1x8-4W0YHfPutdpaCgjoZgcL_KhTMIG29HEfYf2g3pMnmiseFguzaNdAppLjf0CXLqgxqHh7fqcUA_QFZ47V7ZBNnSzYPijr3EECz6uh_ewRvlQrVhS_pgySeG8NToot0wVjh4QzTD8-w04GOerP7DzUkwzIt6ADpBoD-Yiro5M0bE-yiapzNwtHcJVnn5YjIyTOcobPVFYQrfRTHhDHzZ5GiKItpjCTSYh4Xo_MHae0ZCf3N_im0JQhMbriScheucoFjekfUvGdIATwdsZea6WNMKsIPx7UyYtYXEc3ENSR1pRTrqZfyj8H-eM6qcBtzIUZII__YRBiys0B9A4UaVsAwn6_VTObq3Mcqe1BIHRP8wbm5p_eqPFSoXsoikgo1i1M6SxmWPacv6KL6ksetBaWzrBTIhg2ibjv43msvrphYtxf-vd9WTo_NvThAr_hoznYMDGI3CSstKE_VDOSEePdoffZRvE1H50fzwuDWCZ2lyC0A501_Z7A-xnA33V37j_nYHbFNqJ0zlJrxuBCzb6D33H70a1XSvogkuDu-P_f9EqSYx3lDqeMwZAUgPnQ8-407Jkht7QjbjkfsJ7DTkeS-PURmn9i40wZPW0Qf0nVz8jRfWdoRHAQ5B7iwzV14MEK7I5qpb-2myJ60xPIpXXenaYWzrSQ4slxjoAic7Hifc6XZDhpsMceeji9v-460pMerMLwcKxOGkegydkkhts-jEed2D3SeWF2m5Anyx-OIaPwmQnj73n0lxJ2loZs243HkqcH7IfugvtmICMF08XgtTd2qWdtJC1Jc0lF6iyy3Wgu3Kj6O8Wo5wIx3aGqObSte7yhPKLLcxtUOjdfa5V8AYr9snzkteAzAI_NndehqbTc0Z4ObYeiliwku9kIwqe5MnE_t2uogmbYlc_jBE4BifmDLHw-tB3PImE\"}",
+  "tampered_file": "{\"v\":1,\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"iv\":\"oKGio6Slpqeoqaqr\",\"tag\":\"9OnOL1hts5UN9aElRERoAg\",\"data\":\"rQR7muh-rw4ukfbshQoFhjrrAhDLI-ye8HvaDChv3hzkro7_heo3tNwBiwYTSjUX11TjQJ7NYYEeux_NbC4TQ1RrDk10PJO58euscWY8_LGreKLJEPXm57X06xspTWNbwcW0aRoSeEFbtnUAqLBy1x8-4W0YHfPutdpaCgjoZgcL_KhTMIG29HEfYf2g3pMnmiseFguzaNdAppLjf0CXLqgxqHh7fqcUA_QFZ47V7ZBNnSzYPijr3EECz6uh_ewRvlQrVhS_pgySeG8NToot0wVjh4QzTD8-w04GOerP7DzUkwzIt6ADpBoD-Yiro5M0bE-yiapzNwtHcJVnn5YjIyTOcobPVFYQrfRTHhDHzZ5GiKItpjCTSYh4Xo_MHae0ZCf3N_im0JQhMbriScheucoFjekfUvGdIATwdsZea6WNMKsIPx7UyYtYXEc3ENSR1pRTrqZfyj8H-eM6qcBtzIUZII__YRBiys0B9A4UaVsAwn6_VTObq3Mcqe1BIHRP8wbm5p_eqPFSoXsoikgo1i1M6SxmWPacv6KL6ksetBaWzrBTIhg2ibjv43msvrphYtxf-vd9WTo_NvThAr_hoznYMDGI3CSstKE_VDOSEePdoffZRvE1H50fzwuDWCZ2lyC0A501_Z7A-xnA33V37j_nYHbFNqJ0zlJrxuBCzb6D33H70a1XSvogkuDu-P_f9EqSYx3lDqeMwZAUgPnQ8-407Jkht7QjbjkfsJ7DTkeS-PURmn9i40wZPW0Qf0nVz8jRfWdoRHAQ5B7iwzV14MEK7I5qpb-2myJ60xPIpXXenaYWzrSQ4slxjoAic7Hifc6XZDhpsMceeji9v-460pMerMLwcKxOGkegydkkhts-jEed2D3SeWF2m5Anyx-OIaPwmQnj73n0lxJ2loZs243HkqcH7IfugvtmICMF08XgtTd2qWdtJC1Jc0lF6iyy3Wgu3Kj6O8Wo5wIx3aGqObSte7yhPKLLcxtUOjdfa5V8AYr9snzkteAzAI_NndehqbTc0Z4ObYeiliwku9kIwqe5MnE_t2uogmbYlc_jBE4BifmDLHw-tB3PImE\"}",
+  "file_sha256": "f2c61e7731282c02db862cbd91a694e7e0890233a5a70a73a1c29a4912fea564",
+  "plaintext": {
+    "format": "direktori-import/1",
+    "app": "kawalan-kelas",
+    "exported_at": "2026-12-14T00:00:00.000Z",
+    "users": [
+      {
+        "legacy_id": 1,
+        "username": "ahmad.zaki",
+        "name": "Ahmad Zaki bin Ali",
+        "role": "pkhem",
+        "disabled": false,
+        "password_hash": "$argon2id$v=19$m=19456,t=2,p=1$mEdK8dO9zHvLDJVNviFTUw$6KGXERM7mt3LSVbPJZptHS6yEViyCP60/2Hx2HoKbiY",
+        "password_changed_at": "2026-11-02T08:00:00.000Z",
+        "must_change_password": false,
+        "totp_secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        "totp_last_step": 56666666
+      },
+      {
+        "legacy_id": 2,
+        "username": "siti.aminah",
+        "name": "Siti Aminah binti Yusof",
+        "role": "guru",
+        "disabled": false,
+        "password_hash": "$argon2id$v=19$m=19456,t=2,p=1$mEdK8dO9zHvLDJVNviFTUw$6KGXERM7mt3LSVbPJZptHS6yEViyCP60/2Hx2HoKbiY",
+        "password_changed_at": "2026-10-01T08:00:00.000Z",
+        "must_change_password": true,
+        "totp_secret": null,
+        "totp_last_step": null
+      }
+    ]
+  }
+}

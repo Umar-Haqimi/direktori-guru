@@ -1,0 +1,14 @@
+{
+  "password": "Ujian-Kata-Laluan-123!",
+  "phc": "$argon2id$v=19$m=65536,t=3,p=1$JcSXAlPu0p2nNb8IqZflxg$nAhUZLqYKQntIkkl2AGPyISlzM8p4LWlD9Divbest0c",
+  "totp_base32": "JBSWY3DPEHPK3PXP",
+  "app_secret_env_name": "APP_SECRET_KEY",
+  "app_secret_value": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "totp_encrypted": "v1:ZkCXsWImkvG0j4sC:eZ01tF6kX4Id6ICedgVFgA:U99Rx1cQuqCoUTttOoSfww",
+  "notes": {
+    "key": "APP_SECRET_KEY = standard base64 of 32 raw bytes (0x00..0x1f), used directly as the AES-256-GCM key (no KDF)",
+    "format": "v1:<iv b64url 12B>:<tag b64url 16B>:<ct b64url>, AES-256-GCM, no AAD, plaintext = base32 text (utf8)",
+    "phc": "standard base64 alphabet, unpadded; m=65536,t=3,p=1, 16-byte salt, 32-byte hash"
+  },
+  "source": "better-asrama/laporan@e02cd2d auth/passwords.js hashPassword + auth/totp.js encryptSecret"
+}

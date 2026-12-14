@@ -1,0 +1,35 @@
+{
+  "name": "direktori-guru",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=24.7"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "build": "npm run build -w frontend",
+    "test": "npm run test:server && npm test -w frontend",
+    "test:server": "node --test --test-concurrency=1 'tests/**/*.test.js'",
+    "create-owner": "node --env-file-if-exists=.env scripts/create-owner.js",
+    "reset-owner": "node --env-file-if-exists=.env scripts/reset-owner.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.12",
+    "@hono/zod-validator": "^0.9.1",
+    "@simplewebauthn/server": "^14.2.0",
+    "csv-parse": "^7.0.3",
+    "hono": "^5.0.3",
+    "mysql2": "^3.26.6",
+    "oidc-provider": "^9.16.1",
+    "otplib": "^13.6.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "openid-client": "^6.9.1"
+  }
+}

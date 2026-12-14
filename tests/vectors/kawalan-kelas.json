@@ -1,0 +1,21 @@
+{
+  "password": "Ujian-Kata-Laluan-123!",
+  "phc": "$argon2id$v=19$m=19456,t=2,p=1$mEdK8dO9zHvLDJVNviFTUw$6KGXERM7mt3LSVbPJZptHS6yEViyCP60/2Hx2HoKbiY",
+  "totp_base32": "JBSWY3DPEHPK3PXP",
+  "app_secret_env_name": "APP_SECRET",
+  "app_secret_value": "dGVzdC1hcHAtc2VjcmV0LWZvci12ZWN0b3JzLTMyYnl0ZXM=",
+  "totp_encrypted": "v1.xMBEuO-Z8uqW4aOY.ko0b-X9ABzIjM68kVbO03A.2fhOPcbyBn5KBrtrY6Ee1Q",
+  "notes": {
+    "secret_bytes_after_base64_decode": 35,
+    "phc_params": {
+      "memory": 19456,
+      "passes": 2,
+      "parallelism": 1,
+      "tagLength": 32
+    },
+    "key_derivation": "HKDF-SHA256(ikm=base64-decoded APP_SECRET bytes, salt=empty (0 bytes), info='kk-totp-v1', L=32)",
+    "format": "v1.<iv b64url 12B>.<tag b64url 16B>.<ciphertext b64url>; AES-256-GCM; no AAD; plaintext = base32 text utf8",
+    "generated_with": "kawalan-kelas 12c8883 lib/passwords.js hashPassword, lib/secrets.js encrypt, lib/keys.js totpKey"
+  },
+  "source": "better-asrama/kawalan-kelas@12c8883 lib/passwords.js hashPassword + lib/secrets.js encrypt with lib/keys.js totpKey"
+}
