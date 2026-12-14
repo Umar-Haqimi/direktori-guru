@@ -40,7 +40,7 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T13 | Import backend + export script | F18, traps 2, 8, 9 | T10 T11 | `routes/admin/imports.js`, `queries/imports.js`, `client-kit/scripts/**`, `tests/import/**` | **opus** | fixture counts new/linked/merged/leftover; re-import refused; both apps' TOTP formats decrypt |
 | T14 | Client kit (`directory-client.js`) | §5.4, traps 6, 7, 13 | T10 | `client-kit/lib/**`, `client-kit/README.md`, `tests/client-kit/**` | sonnet | in-process directory: start→callback→recheck ok/signed_out/unreachable |
 | T15 | Migration guides + cutover runbook | F22, §5.4 | T13 T14 | `docs/CLIENT_GUIDE.md`, `docs/MIGRATE-KAWALAN.md`, `docs/MIGRATE-LAPORAN.md`, `docs/CUTOVER.md` | sonnet | real file names in both apps |
-| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
+| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `middleware/limits.js` (follow-up only, see PROGRESS W2), `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
 
 ## Waves
 
@@ -58,5 +58,6 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | id | status |
 |---|---|
 | T1–T7 | merged (W1; T1, T5, T7 needed 1 retry each) |
-| T8 | running (W2) |
-| T9–T16 | pending |
+| T8 | merged (W2; 2 retries — concurrency-safe rate limits) |
+| T9, T10, T11, T12 | running (W3) |
+| T13–T16 | pending |
