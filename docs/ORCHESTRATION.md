@@ -57,5 +57,6 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 
 | id | status |
 |---|---|
-| T1, T2, T3, T4, T5, T6, T7 | running (W1) |
-| T8–T16 | pending |
+| T1–T7 | merged (W1; T1, T5, T7 needed 1 retry each) |
+| T8 | running (W2) |
+| T9–T16 | pending |
