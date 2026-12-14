@@ -297,8 +297,10 @@ ImportPreview = { clientId, exportedAt, counts: { new, linked, merged, leftover 
                            user: { id, username, name } | null }] }
 ImportSummary = ImportPreview.counts & { totpSourceChanged: [{ userId, username, name, keptFrom: clientId }],
                 passwordKeptFrom: [{ userId, username, keptFrom: clientId }] }
-Leftover = { id, importId, clientId, legacyUserId, legacyUsername, legacyName, legacyRole, reason,
-             resolvedAt, resolvedBy, resolution }
+Leftover = { id, importId, clientId, appName, legacyUserId, legacyUsername, legacyName, legacyRole, reason,
+             resolvedAt, resolvedBy: { id, name } | null,
+             resolution: 'linked' | 'created' | 'ignored' | null,
+             resolvedUser: { id, username, name } | null }   // the user linked/created
 ```
 Outcomes [trap 8]: **new** = username unknown to the directory → account created (hash, TOTP, role, link);
 **linked** = same username already in the directory with an equal normalised name and no link to this app yet →
