@@ -20,10 +20,10 @@ export async function storeUpsert(q, model, id, payload, expiresInSeconds) {
     payload.userCode ?? null,
     expiresAt,
   ]
-  // delete+insert keeps it portable (no ON CONFLICT / ON DUPLICATE KEY split) and keeps consumed_at cleared like a new record
-  await q.run('DELETE FROM oidc_store WHERE model = ? AND id = ?', [model, id])
+  // REPLACE INTO is one atomic statement on both SQLite and MySQL (concurrent upserts of a key cannot clash) and,
+  // like a new record, leaves consumed_at cleared
   await q.run(
-    `INSERT INTO oidc_store (model, id, payload, grant_id, account_id, uid, user_code, expires_at)
+    `REPLACE INTO oidc_store (model, id, payload, grant_id, account_id, uid, user_code, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     args,
   )
@@ -97,6 +97,7 @@ export async function findClientMetadata(q, clientId) {
     post_logout_redirect_uris: list(a.post_logout_redirect_uris).filter(allowed),
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
+    response_modes: ['query'], // no form_post / fragment (SPEC trap 14)
     token_endpoint_auth_method: 'client_secret_basic',
     id_token_signed_response_alg: 'RS256',
   }
@@ -124,6 +125,19 @@ export async function getLegacyId(q, userId, clientId) {
     [userId, clientId],
   )
   return r ? Number(r.legacy_user_id) : undefined
+}
+
+/** The directory session row (+ owner's name) for a session cookie token hash, or null. */
+export const findSessionOwner = (q, id) =>
+  q.get('SELECT s.id, s.user_id, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?', [id])
+
+/** Has an oidc.denied audit row already been written for this user and interaction? */
+export async function hasDeniedAudit(q, userId, interactionUid) {
+  const r = await q.get("SELECT 1 AS x FROM audit_log WHERE action = 'oidc.denied' AND actor_id = ? AND detail LIKE ?", [
+    userId,
+    `%"interaction":${JSON.stringify(String(interactionUid))}%`,
+  ])
+  return !!r
 }
 
 // ---------------------------------------------------------------- signing keys (D-OIDC-13)

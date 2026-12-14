@@ -7,7 +7,7 @@ import { db } from '../db.js'
 import { effectiveRoles } from '../lib/roles.js'
 import { safeEqualHex, sha256Hex } from '../lib/secrets.js'
 import { writeAudit } from '../queries/audit.js'
-import { findUserBySub, getLegacyId, purgeExpiredStore } from '../queries/oidc.js'
+import { findSessionOwner, findUserBySub, getLegacyId, purgeExpiredStore } from '../queries/oidc.js'
 import { getUserRoleRows } from '../queries/roles.js'
 import { deleteSession } from '../queries/sessions.js'
 import { DbAdapter } from './adapter.js'
@@ -115,6 +115,7 @@ export async function createProvider() {
     features: {
       devInteractions: { enabled: false },
       pushedAuthorizationRequests: { enabled: false },
+      resourceIndicators: { enabled: false },
       dPoP: { enabled: false },
       userinfo: { enabled: true },
       revocation: { enabled: true, allowedPolicy: async (ctx, client, token) => token.clientId === client.clientId },
@@ -158,15 +159,23 @@ export async function createProvider() {
   }
 
   // RP-initiated logout also ends the directory session (D-OIDC-10). Done on the CONFIRM step (the POST the logout
-  // page submits), so a stray GET to /oidc/session/end cannot sign a teacher out of the directory.
+  // page submits), not on GET /oidc/session/end. NOTE this is not full CSRF protection: when the provider has no
+  // session, end_session.js auto-posts logout=yes itself, so a top-level cross-site GET can still end the directory
+  // session. That is accepted (it only signs the user out). The provider's resume step (/oidc/auth/<uid>) also auto-posts
+  // this form when the browser's provider session belongs to ANOTHER account; that is an account switch, not a logout,
+  // so it must not touch the directory session of the user who just signed in.
   provider.use(async (ctx, next) => {
     await next()
     if (ctx.oidc?.route !== 'end_session_confirm' || ctx.status < 300 || ctx.status >= 400 || !ctx.oidc.params?.logout) return
     try {
+      const loc = ctx.response.get('location')
+      if (loc && new URL(loc, config.issuer).pathname.startsWith('/oidc/auth/')) return
+    } catch {}
+    try {
       const token = ctx.cookies.get(SESSION_COOKIE, { signed: false })
       if (token) {
         const id = sha256Hex(token)
-        const s = await db.get('SELECT s.id, s.user_id, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?', [id])
+        const s = await findSessionOwner(db, id)
         if (s) {
           await deleteSession(db, id)
           await writeAudit(db, { actor: { id: s.user_id, name: s.name }, action: 'logout', targetType: 'session', detail: { via: 'oidc' } })
