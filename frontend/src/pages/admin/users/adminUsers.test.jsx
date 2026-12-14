@@ -136,6 +136,7 @@ describe('Pengguna', () => {
     await user.click(screen.getByRole('button', { name: 'Semak dahulu' }))
     expect(await screen.findByText('Nama pengguna ini sudah digunakan.')).toBeInTheDocument()
     expect(screen.getByText(/1 baris sah, 1 baris bermasalah/)).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Telefon' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import 1 akaun' })).toBeEnabled()
   })
 })
@@ -199,5 +200,14 @@ describe('Roles panel', () => {
     const dlg = await screen.findByRole('alertdialog')
     await user.click(within(dlg).getByRole('button', { name: 'Set semula kata laluan' }))
     expect((await screen.findAllByTestId('temp-password'))[0]).toHaveTextContent('Xk7-pQ2m-Rt9')
+    await user.click(screen.getByRole('button', { name: 'Selesai' }))
+    await waitFor(() => expect(screen.queryByTestId('temp-password')).not.toBeInTheDocument())
+  })
+
+  it('disables protected role options for non-directory managers', async () => {
+    mockFetch(detailHandlers({ 'GET /auth/me': json(200, mgrMe), 'GET /admin/users/7/roles': json(200, { apps: [rolesApp] }) }))
+    open()
+    await screen.findByLabelText('Peranan dalam Kawalan Kelas')
+    expect(screen.getByRole('option', { name: /Pemilik/ })).toBeDisabled()
   })
 })

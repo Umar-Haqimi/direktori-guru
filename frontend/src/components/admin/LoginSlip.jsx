@@ -48,11 +48,11 @@ export function LoginSlips({ slips }) {
         ))}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => window.print()}>
+        <Button type="button" className="h-11 md:h-8" onClick={() => window.print()}>
           <Printer aria-hidden="true" />
           {many ? copy.printAll : copy.print}
         </Button>
-        <CopyButton value={text} label={copy.copy} />
+        <CopyButton value={text} label={copy.copy} className="h-11 md:h-8" />
       </div>
       {createPortal(
         <div data-slip-print className="hidden print:block">

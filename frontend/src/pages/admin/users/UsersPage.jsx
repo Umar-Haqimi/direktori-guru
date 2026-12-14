@@ -84,11 +84,11 @@ export function UsersPage() {
         actions={
           isDir ? (
             <>
-              <Button variant="outline" onClick={() => setImporting(true)}>
+              <Button variant="outline" className="h-11 md:h-8" onClick={() => setImporting(true)}>
                 <Upload aria-hidden="true" />
                 {copy.importCsv}
               </Button>
-              <Button onClick={() => setAdding(true)}>
+              <Button className="h-11 md:h-8" onClick={() => setAdding(true)}>
                 <UserPlus aria-hidden="true" />
                 {copy.addTeacher}
               </Button>
@@ -196,11 +196,11 @@ export function UsersPage() {
             <span>{copy.total(list.data.total)}</span>
             {pages > 1 ? (
               <span className="flex items-center gap-2">
-                <Button variant="outline" disabled={page <= 1} onClick={() => setF({ page: page - 1 })}>
+                <Button variant="outline" disabled={page <= 1} className="h-11 md:h-8" onClick={() => setF({ page: page - 1 })}>
                   {copy.prev}
                 </Button>
                 <span>{copy.page(page, pages)}</span>
-                <Button variant="outline" disabled={page >= pages} onClick={() => setF({ page: page + 1 })}>
+                <Button variant="outline" disabled={page >= pages} className="h-11 md:h-8" onClick={() => setF({ page: page + 1 })}>
                   {copy.next}
                 </Button>
               </span>

@@ -26,6 +26,8 @@ export function CsvImportDialog({ open, onOpenChange }) {
     onOpenChange(o)
     if (!o) {
       setText('')
+      previewM.reset()
+      importM.reset()
       setPreview(null)
       setResult(null)
       setError(null)
@@ -78,13 +80,14 @@ export function CsvImportDialog({ open, onOpenChange }) {
         ) : preview ? (
           <div className="grid gap-3">
             <p className="text-sm">{copy.summary(preview.valid, preview.invalid)}</p>
-            <DataTable label={copy.title} minWidth={560} className="max-h-72 overflow-y-auto">
+            <DataTable label={copy.title} minWidth={640} className="max-h-72 overflow-y-auto">
               <thead>
                 <tr>
                   <th>{copy.colLine}</th>
                   <th>{copy.colName}</th>
                   <th>{copy.colUsername}</th>
                   <th>{copy.colStaff}</th>
+                  <th>{copy.colPhone}</th>
                   <th>{copy.colProblem}</th>
                 </tr>
               </thead>
@@ -93,8 +96,9 @@ export function CsvImportDialog({ open, onOpenChange }) {
                   <tr key={r.line}>
                     <td>{r.line}</td>
                     <td>{r.name}</td>
-                    <td className="font-mono">{r.username}</td>
+                    <td className="min-h-32 font-mono text-base md:text-sm">{r.username}</td>
                     <td>{r.staffNo}</td>
+                    <td>{r.phone}</td>
                     <td>
                       {r.errors.length ? (
                         <ul className="list-disc pl-4 text-destructive">
@@ -118,7 +122,7 @@ export function CsvImportDialog({ open, onOpenChange }) {
               <Textarea
                 id="csv-text"
                 rows={8}
-                className="font-mono"
+                className="min-h-32 font-mono text-base md:text-sm"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="nama,nama_pengguna,no_staf,telefon"
@@ -126,7 +130,7 @@ export function CsvImportDialog({ open, onOpenChange }) {
             </Field>
             <Field>
               <FieldLabel htmlFor="csv-file">{copy.file}</FieldLabel>
-              <input id="csv-file" type="file" accept=".csv,text/csv" onChange={onFile} className="text-sm" />
+              <input id="csv-file" type="file" accept=".csv,text/csv" onChange={onFile} className="min-h-11 w-full text-base file:mr-3 file:h-9 file:rounded-md file:border file:px-3 md:min-h-8 md:text-sm" />
             </Field>
           </div>
         )}
@@ -139,22 +143,22 @@ export function CsvImportDialog({ open, onOpenChange }) {
 
         <DialogFooter>
           {result ? (
-            <Button onClick={() => close(false)}>{slipCopy.done}</Button>
+            <Button className="h-11 md:h-8" onClick={() => close(false)}>{slipCopy.done}</Button>
           ) : preview ? (
             <>
-              <Button variant="outline" onClick={() => setPreview(null)} disabled={busy}>
+              <Button variant="outline" className="h-11 md:h-8" onClick={() => setPreview(null)} disabled={busy}>
                 {copy.back}
               </Button>
-              <AsyncButton onClick={runImport} pending={importM.isPending} disabled={preview.valid === 0}>
+              <AsyncButton onClick={runImport} pending={importM.isPending} disabled={preview.valid === 0} className="h-11 md:h-8">
                 {preview.valid === 0 ? copy.nothingToImport : copy.import(preview.valid)}
               </AsyncButton>
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={() => close(false)}>
+              <Button variant="outline" className="h-11 md:h-8" onClick={() => close(false)}>
                 {app.cancel}
               </Button>
-              <AsyncButton onClick={runPreview} pending={previewM.isPending} disabled={!text.trim()}>
+              <AsyncButton onClick={runPreview} pending={previewM.isPending} disabled={!text.trim()} className="h-11 md:h-8">
                 {copy.preview}
               </AsyncButton>
             </>

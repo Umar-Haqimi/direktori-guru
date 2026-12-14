@@ -50,19 +50,19 @@ function ProfileForm({ user, onDone }) {
     <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
       <Field>
         <FieldLabel htmlFor="p-name">{copy.name}</FieldLabel>
-        <Input id="p-name" required value={form.name} onChange={set('name')} />
+        <Input className="h-11 md:h-8" id="p-name" required value={form.name} onChange={set('name')} />
       </Field>
       <Field>
         <FieldLabel htmlFor="p-username">{copy.username}</FieldLabel>
-        <Input id="p-username" required value={form.username} onChange={set('username')} autoCapitalize="none" spellCheck={false} />
+        <Input className="h-11 md:h-8" id="p-username" required value={form.username} onChange={set('username')} autoCapitalize="none" spellCheck={false} />
       </Field>
       <Field>
         <FieldLabel htmlFor="p-staff">{copy.staffNo}</FieldLabel>
-        <Input id="p-staff" value={form.staffNo} onChange={set('staffNo')} />
+        <Input className="h-11 md:h-8" id="p-staff" value={form.staffNo} onChange={set('staffNo')} />
       </Field>
       <Field>
         <FieldLabel htmlFor="p-phone">{copy.phone}</FieldLabel>
-        <Input id="p-phone" type="tel" value={form.phone} onChange={set('phone')} />
+        <Input className="h-11 md:h-8" id="p-phone" type="tel" value={form.phone} onChange={set('phone')} />
       </Field>
       {error ? (
         <Alert variant="destructive" role="alert" className="sm:col-span-2">
@@ -70,10 +70,10 @@ function ProfileForm({ user, onDone }) {
         </Alert>
       ) : null}
       <div className="flex gap-2 sm:col-span-2">
-        <AsyncButton type="submit" pending={update.isPending}>
+        <AsyncButton type="submit" pending={update.isPending} className="h-11 md:h-8">
           {app.save}
         </AsyncButton>
-        <Button type="button" variant="outline" onClick={onDone} disabled={update.isPending}>
+        <Button type="button" variant="outline" onClick={onDone} disabled={update.isPending} className="h-11 md:h-8">
           {app.cancel}
         </Button>
       </div>
@@ -153,7 +153,7 @@ export function UserDetailPage() {
             <CardTitle className="flex items-center justify-between gap-2">
               {copy.profile}
               {isDir && !editing ? (
-                <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => setEditing(true)}>
                   {copy.edit}
                 </Button>
               ) : null}
@@ -188,18 +188,18 @@ export function UserDetailPage() {
                 <CardTitle>{copy.actions}</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => { setActionError(null); setConfirm('password') }}>
+                <Button variant="outline" className="h-11 md:h-8" onClick={() => { setActionError(null); setConfirm('password') }}>
                   {copy.resetPassword}
                 </Button>
-                <Button variant="outline" onClick={() => { setActionError(null); setConfirm('2fa') }}>
+                <Button variant="outline" className="h-11 md:h-8" onClick={() => { setActionError(null); setConfirm('2fa') }}>
                   {copy.reset2fa}
                 </Button>
                 {isActive ? (
-                  <Button variant="destructive" onClick={() => { setActionError(null); setConfirm('disable') }}>
+                  <Button variant="destructive" className="h-11 md:h-8" onClick={() => { setActionError(null); setConfirm('disable') }}>
                     {copy.disable}
                   </Button>
                 ) : (
-                  <Button onClick={() => { setActionError(null); setConfirm('enable') }}>{copy.enable}</Button>
+                  <Button className="h-11 md:h-8" onClick={() => { setActionError(null); setConfirm('enable') }}>{copy.enable}</Button>
                 )}
               </CardContent>
             </Card>
@@ -268,7 +268,7 @@ export function UserDetailPage() {
           </Alert>
         ) : null}
       </ConfirmDialog>
-      <SlipDialog slips={slip ? [slip] : null} onClose={() => setSlip(null)} />
+      <SlipDialog slips={slip ? [slip] : null} onClose={() => { setSlip(null); resetPw.reset() }} />
     </div>
   )
 }

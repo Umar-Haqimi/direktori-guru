@@ -14,7 +14,7 @@ export function SlipDialog({ slips, onClose, title = copy.title }) {
         </DialogHeader>
         {slips ? <LoginSlips slips={slips} /> : null}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} className="h-11 md:h-8">
             {copy.done}
           </Button>
         </DialogFooter>

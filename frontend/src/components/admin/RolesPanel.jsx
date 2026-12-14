@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { useSetRole, useUserRoles } from '@/api/adminUsers'
+import { useMe } from '@/api/session'
 import { ErrorState, TableSkeleton } from '@/components/common/States'
 import { NativeSelect } from '@/components/common/NativeSelect'
 import { Tag } from '@/components/common/Tag'
@@ -10,7 +11,7 @@ import { rolesPanel as copy } from '@/copy/adminUsers'
 
 const NONE = '__none__'
 
-function AppRow({ userId, app }) {
+function AppRow({ userId, app, isDir }) {
   const set = useSetRole(userId)
   const [error, setError] = useState(null)
   const label = (key) => app.options.find((o) => o.key === key)?.label ?? key
@@ -46,7 +47,7 @@ function AppRow({ userId, app }) {
           >
             <option value={NONE}>{copy.noneOption}</option>
             {app.options.map((o) => (
-              <option key={o.key} value={o.key}>
+              <option key={o.key} value={o.key} disabled={o.protected && !isDir}>
                 {o.label}
                 {o.protected ? ` (${copy.protectedMark})` : ''}
                 {o.requires2fa ? ` · ${copy.requires2fa}` : ''}
@@ -77,6 +78,7 @@ function AppRow({ userId, app }) {
 }
 
 export function RolesPanel({ userId }) {
+  const isDir = useMe().data?.admin?.directory === true
   const q = useUserRoles(userId)
   if (q.isPending) return <TableSkeleton rows={3} />
   if (q.error) return <ErrorState error={q.error} onRetry={q.refetch} />
@@ -85,7 +87,7 @@ export function RolesPanel({ userId }) {
   return (
     <ul className="divide-y divide-border">
       {apps.map((a) => (
-        <AppRow key={`${a.clientId}-${a.direct}`} userId={userId} app={a} />
+        <AppRow key={`${a.clientId}-${a.direct}`} userId={userId} app={a} isDir={isDir} />
       ))}
     </ul>
   )

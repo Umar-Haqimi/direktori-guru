@@ -28,19 +28,23 @@ export function useAdminGroups(enabled) {
   return useQuery({ queryKey: ['admin', 'groups', 'filter'], queryFn: () => api('/admin/groups'), staleTime: 60_000, enabled })
 }
 
-function useUserMutation(fn) {
+// Responses carrying temp passwords must not linger in the mutation cache.
+const SECRET = { gcTime: 0 }
+
+function useUserMutation(fn, options = {}) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
+    ...options,
     onSuccess: () => qc.invalidateQueries({ queryKey: usersKey }),
   })
 }
 
-export const useCreateUser = () => useUserMutation((body) => api('/admin/users', { method: 'POST', body }))
+export const useCreateUser = () => useUserMutation((body) => api('/admin/users', { method: 'POST', body }), SECRET)
 export const useUpdateUser = (id) => useUserMutation((body) => api(`/admin/users/${id}`, { method: 'PATCH', body }))
 export const useDisableUser = (id) => useUserMutation(() => api(`/admin/users/${id}/disable`, { method: 'POST' }))
 export const useEnableUser = (id) => useUserMutation(() => api(`/admin/users/${id}/enable`, { method: 'POST' }))
-export const useResetPassword = (id) => useUserMutation(() => api(`/admin/users/${id}/reset-password`, { method: 'POST' }))
+export const useResetPassword = (id) => useUserMutation(() => api(`/admin/users/${id}/reset-password`, { method: 'POST' }), SECRET)
 export const useReset2fa = (id) => useUserMutation(() => api(`/admin/users/${id}/reset-2fa`, { method: 'POST' }))
 export const useSetRole = (id) =>
   useUserMutation(({ clientId, roleKey }) =>
@@ -50,4 +54,4 @@ export const useSetRole = (id) =>
 export function useCsvPreview() {
   return useMutation({ mutationFn: (csv) => api('/admin/users/csv/preview', { method: 'POST', body: { csv } }) })
 }
-export const useCsvImport = () => useUserMutation((csv) => api('/admin/users/csv/import', { method: 'POST', body: { csv } }))
+export const useCsvImport = () => useUserMutation((csv) => api('/admin/users/csv/import', { method: 'POST', body: { csv } }), SECRET)

@@ -23,6 +23,7 @@ export function AddTeacherDialog({ open, onOpenChange, onCreated }) {
     onOpenChange(o)
     if (!o) {
       setForm(empty)
+      create.reset()
       setError(null)
     }
   }
@@ -39,6 +40,7 @@ export function AddTeacherDialog({ open, onOpenChange, onCreated }) {
       setForm(empty)
       onOpenChange(false)
       onCreated(res.slip)
+      create.reset()
     } catch (err) {
       setError(err.message)
     }
@@ -54,11 +56,12 @@ export function AddTeacherDialog({ open, onOpenChange, onCreated }) {
           </DialogHeader>
           <Field>
             <FieldLabel htmlFor="add-name">{copy.name}</FieldLabel>
-            <Input id="add-name" required value={form.name} onChange={set('name')} autoComplete="off" />
+            <Input className="h-11 md:h-8" id="add-name" required value={form.name} onChange={set('name')} autoComplete="off" />
           </Field>
           <Field>
             <FieldLabel htmlFor="add-username">{copy.username}</FieldLabel>
             <Input
+              className="h-11 md:h-8"
               id="add-username"
               required
               value={form.username}
@@ -71,11 +74,11 @@ export function AddTeacherDialog({ open, onOpenChange, onCreated }) {
           </Field>
           <Field>
             <FieldLabel htmlFor="add-staff">{copy.staffNo}</FieldLabel>
-            <Input id="add-staff" value={form.staffNo} onChange={set('staffNo')} autoComplete="off" />
+            <Input className="h-11 md:h-8" id="add-staff" value={form.staffNo} onChange={set('staffNo')} autoComplete="off" />
           </Field>
           <Field>
             <FieldLabel htmlFor="add-phone">{copy.phone}</FieldLabel>
-            <Input id="add-phone" type="tel" value={form.phone} onChange={set('phone')} autoComplete="off" />
+            <Input className="h-11 md:h-8" id="add-phone" type="tel" value={form.phone} onChange={set('phone')} autoComplete="off" />
           </Field>
           {error ? (
             <Alert variant="destructive" role="alert">
@@ -83,10 +86,10 @@ export function AddTeacherDialog({ open, onOpenChange, onCreated }) {
             </Alert>
           ) : null}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => close(false)} disabled={create.isPending}>
+            <Button type="button" variant="outline" className="h-11 md:h-8" onClick={() => close(false)} disabled={create.isPending}>
               {app.cancel}
             </Button>
-            <AsyncButton type="submit" pending={create.isPending}>
+            <AsyncButton type="submit" pending={create.isPending} className="h-11 md:h-8">
               {copy.submit}
             </AsyncButton>
           </DialogFooter>
