@@ -11,7 +11,8 @@ Frozen inputs; tests must use them as-is. Regenerate only by re-running the step
 | `names.json` | name pairs that must / must not link (trap 8) | hand-written from SPEC §7.1 |
 
 Required checks (SPEC §7.1, §9):
-- the directory's `verifyPassword` accepts both PHC strings and `needsRehash` is true for both;
+- the directory's `verifyPassword` accepts both PHC strings; `needsRehash` is true for Kawalan Kelas (m=19456,t=2) and
+  false for Laporan (its m=65536,t=3,p=1 equals the directory defaults, D-SEC-1);
 - the export script's decryptors turn both `totp_encrypted` values back into `JBSWY3DPEHPK3PXP`;
 - `decryptBundle(file, code, { expectedApp: 'kawalan-kelas' })` deep-equals `plaintext`; `tampered_file` → `bundle_corrupt`;
   `expectedApp: 'laporan'` → `bundle_wrong_app`; `encryptBundle(plaintext, code, { salt, iv })` reproduces `file` byte-for-byte;
