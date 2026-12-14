@@ -27,7 +27,7 @@ export function NoAccessPage() {
       <p className="text-center text-sm leading-6">{copy.body(app)}</p>
       {backTo && (
         <a href={backTo} className={buttonVariants({ variant: 'outline', className: 'h-11 text-sm' })}>
-          Kembali ke {app}
+          {copy.backToApp(app)}
         </a>
       )}
       <Link to="/" className={buttonVariants({ className: 'h-11 text-sm' })}>
