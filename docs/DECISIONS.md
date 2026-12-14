@@ -246,7 +246,7 @@ Single-flight works per refresh token inside one process. If an app runs more th
 - **Credential shield.** An import, or a leftover link, never changes the credentials of anyone who holds any `direktori` role or any protected role, whoever the importer is. It still links the account and grants the app role.
 - **Legacy-id match.** Matching by legacy id also requires an equal username or `namesMatch`. Otherwise the row becomes a leftover with `name_mismatch`.
 - **Temporary passwords.** Imported temp passwords (`must_change_password`) get `temp_password_expires_at = now + TEMP_PASSWORD_DAYS`.
-- **Audit.** Imported or created accounts write `user.created {via:'import', clientId}`. Credential replacement writes `user.updated {via:'import', clientId, password, totp}`. Both are written in the transaction.
+- **Audit.** Imported or created accounts write `user.created {via:'import', clientId}`. Credential replacement writes `user.updated {via:'import', clientId, replaced: ['password'|'totp']}` (keys named `password`/`totp` would be dropped by the audit scrubber) and calls `revokeUser`. All of this is written in the transaction.
 - **No slip on "Cipta akaun baharu".** It returns `{leftover, user}` and no slip, because the account keeps its imported credentials.
 - **Leftover resolution.** Stored as `linked:<id>`, `created:<id>` or `ignored`. `payload_enc` is cleared when a leftover is resolved.
 - **Export scripts.** There is one per app: `client-kit/scripts/export-kawalan-kelas.js` and `client-kit/scripts/export-laporan.js`, used as `IMPORT_CODE=… node <script> [--out /tmp/<client>.bundle]`. They replace `export-for-directory.js` from SPEC §2.1, §5.4 and M6. Laporan is a Node app, not FastAPI.
