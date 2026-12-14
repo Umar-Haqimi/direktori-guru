@@ -11,7 +11,7 @@ import { newSecret, otpauthUri, qrDataUrl, verifyCode } from '../lib/totp.js'
 import { validate } from '../lib/validate.js'
 import { challengeFromResponse, webauthn } from '../lib/webauthn.js'
 import { clearSessionCookie, clientIp, requireStage, setSessionCookie } from '../middleware/auth.js'
-import { loginIpLimiter, loginUserLimiter } from '../middleware/limits.js'
+import { acquireIp, loginIpLimiter, loginUserLimiter, passkeyOptionsLimiter, withUserLock } from '../middleware/limits.js'
 import { writeAudit } from '../queries/audit.js'
 import {
   consumeBackupCode,
@@ -149,7 +149,17 @@ router.post('/password', validate('json', PasswordBody), async (c) => {
   const { username: rawUsername, password } = c.req.valid('json')
   const username = nameKey(rawUsername)
   const ip = ipKey(c)
-  if (isLocked(username, ip)) fail(429, 'locked_out')
+  const release = acquireIp(ip) // synchronous reserve (D-SEC-7)
+  if (!release) fail(429, 'locked_out')
+  try {
+    return await withUserLock(username, () => passwordAttempt(c, { username, ip, password }))
+  } finally {
+    release()
+  }
+})
+
+async function passwordAttempt(c, { username, ip, password }) {
+  if (isLocked(username, ip)) fail(429, 'locked_out') // re-checked inside the per-username lock
 
   const user = await findUserByUsername(db, username)
   let ok = false
@@ -159,8 +169,8 @@ router.post('/password', validate('json', PasswordBody), async (c) => {
     ok = await deps.verifyPassword(password, user.passwordHash)
   }
   if (!ok) {
-    await audit(c, 'login.failed', { user: null, username, detail: { reason: !user ? 'unknown_user' : user.status !== 'active' ? 'disabled' : 'wrong_password' } })
     await recordFailure(c, { username, ip, user: user && user.status === 'active' ? user : null })
+    await audit(c, 'login.failed', { user: null, username, detail: { reason: !user ? 'unknown_user' : user.status !== 'active' ? 'disabled' : 'wrong_password' } })
     fail(401, 'bad_credentials')
   }
 
@@ -177,7 +187,7 @@ router.post('/password', validate('json', PasswordBody), async (c) => {
   // a second factor is still ahead: keep the username bucket until it is passed, so TOTP guessing stays limited
   if (out.stage !== 'password_ok') loginUserLimiter.reset(username)
   return finishAdvance(c, user, out, 'password')
-})
+}
 
 // ---------------------------------------------------------------- second factor
 
@@ -185,21 +195,24 @@ const CodeBody = z.object({ code: z.string().min(1).max(64) })
 
 async function secondFactor(c, { check, action, failCode, method }) {
   const session = c.get('session')
-  const user = await findUserById(db, c.get('user').id)
-  const username = nameKey(user.username)
-  if (loginUserLimiter.check(username).limited) fail(429, 'locked_out')
+  const authUser = c.get('user')
   const { code } = c.req.valid('json')
-
-  const out = await db.transaction(async (tx) => {
-    if (!(await check(tx, user, code))) return null
-    return advance(tx, c, { user, session, amr: ['pwd', 'otp'] })
+  const username = nameKey(authUser.username)
+  // one verification at a time per username; the lock is re-checked after acquiring it (D-SEC-7)
+  return withUserLock(username, async () => {
+    if (loginUserLimiter.check(username).limited) fail(429, 'locked_out')
+    const user = await findUserById(db, authUser.id)
+    const out = await db.transaction(async (tx) => {
+      if (!(await check(tx, user, code))) return null
+      return advance(tx, c, { user, session, amr: ['pwd', 'otp'] })
+    })
+    if (!out) {
+      await recordFailure(c, { username, ip: ipKey(c), user, buckets: ['user'] })
+      await audit(c, action, { user, detail: { method } })
+      fail(400, failCode)
+    }
+    return finishAdvance(c, user, out, method)
   })
-  if (!out) {
-    await audit(c, action, { user, detail: { method } })
-    await recordFailure(c, { username, ip: ipKey(c), user, buckets: ['user'] })
-    fail(400, failCode)
-  }
-  return finishAdvance(c, user, out, method)
 }
 
 router.post('/totp', requireStage('password_ok'), validate('json', CodeBody), (c) =>
@@ -232,7 +245,7 @@ router.post('/backup-code', requireStage('password_ok'), validate('json', CodeBo
 
 // ---------------------------------------------------------------- forced password change
 
-router.post('/password-change', requireStage('needs_password_change'), validate('json', z.object({ newPassword: z.string().max(1000) })), async (c) => {
+router.post('/password-change', requireStage('needs_password_change'), validate('json', z.object({ newPassword: z.string() })), async (c) => {
   const session = c.get('session')
   const { newPassword } = c.req.valid('json')
   const current = await findUserById(db, c.get('user').id)
@@ -243,11 +256,11 @@ router.post('/password-change', requireStage('needs_password_change'), validate(
   const hash = await deps.hashPassword(newPassword)
   const out = await db.transaction(async (tx) => {
     await setOwnPassword(tx, current.id, hash)
+    await writeAudit(tx, { actor: { id: current.id, name: current.name }, action: 'password.changed', targetType: 'user', targetId: current.id, ip: clientIp(c), detail: { via: 'forced_change' } })
     await deleteUserSessions(tx, current.id, session.id) // a password change ends every other session
     const user = await findUserById(tx, current.id)
     return advance(tx, c, { user, session, amr: session.amr })
   })
-  await audit(c, 'password.changed', { user: current, detail: { via: 'forced_change' } })
   return finishAdvance(c, current, out, 'password')
 })
 
@@ -299,7 +312,9 @@ router.post('/totp-setup/finish', requireStage('needs_totp_setup'), validate('js
 // ---------------------------------------------------------------- passkey sign-in
 
 router.post('/options/passkey', async (c) => {
-  if (loginIpLimiter.check(ipKey(c)).limited) fail(429, 'locked_out')
+  const ip = ipKey(c)
+  if (loginIpLimiter.check(ip).limited || passkeyOptionsLimiter.check(ip).limited) fail(429, 'locked_out')
+  passkeyOptionsLimiter.hit(ip) // synchronous with the check: a request-rate cap, bounds auth_challenges growth
   const options = await webauthn.authenticationOptions()
   await sweepChallenges(db)
   await putChallenge(db, { id: options.challenge, kind: 'webauthn_auth', value: options.challenge })
@@ -313,9 +328,18 @@ const PasskeyBody = z.object({
 })
 
 router.post('/passkey', validate('json', PasskeyBody), async (c) => {
-  const { response } = c.req.valid('json')
   const ip = ipKey(c)
-  if (loginIpLimiter.check(ip).limited) fail(429, 'locked_out')
+  const release = acquireIp(ip) // synchronous reserve (D-SEC-7)
+  if (!release) fail(429, 'locked_out')
+  try {
+    return await passkeyAttempt(c, ip)
+  } finally {
+    release()
+  }
+})
+
+async function passkeyAttempt(c, ip) {
+  const { response } = c.req.valid('json')
 
   const denied = async (user = null, reason = 'invalid') => {
     await audit(c, 'login.failed', { user, username: '(kunci laluan)', detail: { method: 'passkey', reason } })
@@ -331,7 +355,7 @@ router.post('/passkey', validate('json', PasskeyBody), async (c) => {
   const user = await findUserById(db, credential.userId)
   if (!user || user.status !== 'active') return denied(null, 'disabled')
   const handle = response.response.userHandle
-  if (handle != null && handle !== user.webauthnUserHandle) return denied(user, 'user_handle')
+  if (typeof handle !== 'string' || handle !== user.webauthnUserHandle) return denied(user, 'user_handle')
 
   let verified
   try {
@@ -346,7 +370,7 @@ router.post('/passkey', validate('json', PasskeyBody), async (c) => {
   })
   await audit(c, 'login.passkey', { user, detail: { device: credential.deviceName } })
   return finishAdvance(c, user, out, 'passkey')
-})
+}
 
 // ---------------------------------------------------------------- logout
 

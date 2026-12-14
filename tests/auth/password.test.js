@@ -152,3 +152,11 @@ test('db row left untouched on failure', async () => {
   assert.equal((await userRow(u.id)).last_login_at, null)
   assert.ok(db)
 })
+
+test('concurrent bad passwords for one username: at most 5 evaluated, the rest 429 locked_out (D-SEC-7)', async () => {
+  const u = await mkUser()
+  const rs = await Promise.all(Array.from({ length: 50 }, (_, i) => login(u.username, 'salah-' + i, { ip: '10.7.7.' + i })))
+  const n401 = rs.filter((r) => r.status === 401).length
+  assert.ok(n401 <= 5, `evaluated: ${n401}`)
+  assert.equal(n401 + rs.filter((r) => r.status === 429 && r.body.code === 'locked_out').length, 50)
+})

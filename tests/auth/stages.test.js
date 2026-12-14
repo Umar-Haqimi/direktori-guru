@@ -174,12 +174,13 @@ test('order: totp user with a temp password goes password_ok → needs_password_
 })
 
 /** Sign in as a pemilik without TOTP and complete forced setup. */
-async function forcedSetup() {
+async function forcedSetup(finish = true) {
   const user = await mkUser({ roles: [['direktori', 'pemilik']] })
   const a = await login(user.username)
   assert.deepEqual(a.body, { stage: 'needs_totp_setup' })
   const start = await api('POST', '/api/auth/totp-setup/start', { cookie: a.token })
   assert.equal(start.status, 200)
+  if (!finish) return { user, a, start: start.body }
   const fin = await api('POST', '/api/auth/totp-setup/finish', { cookie: a.token, body: { code: await codeAt(start.body.secret) } })
   assert.equal(fin.status, 200, JSON.stringify(fin.body))
   return { user, a, start: start.body, fin, codes: fin.body.backupCodes, secret: start.body.secret }
@@ -315,4 +316,34 @@ test('responses never contain secrets', async () => {
   const a = await login(u.username)
   const t = await api('POST', '/api/auth/totp', { cookie: a.token, body: { code: await codeAt(u.secret) } })
   for (const r of [a, t]) assert.doesNotMatch(JSON.stringify(r.body), new RegExp(`${u.secret}|${PASSWORD}|argon2`))
+})
+
+// ---------------------------------------------------------------- concurrency (D-SEC-7)
+
+const tally = (rs) => rs.reduce((m, r) => ((m[r.status] = (m[r.status] ?? 0) + 1), m), {})
+
+test('concurrent bad TOTP codes on one session: at most 5 evaluated, the rest 429 locked_out', async () => {
+  const u = await mkUser({ totpSecret: true })
+  const a = await login(u.username)
+  const rs = await Promise.all(Array.from({ length: 50 }, (_, i) => api('POST', '/api/auth/totp', { cookie: a.token, body: { code: String(100000 + i) } })))
+  const t = tally(rs)
+  assert.ok((t[400] ?? 0) <= 5, JSON.stringify(t))
+  assert.equal((t[400] ?? 0) + (t[429] ?? 0), 50, JSON.stringify(t))
+  assert.ok(rs.filter((r) => r.status === 429).every((r) => r.body.code === 'locked_out'))
+})
+
+test('concurrent spend of one backup code: exactly one succeeds', async () => {
+  const s = await forcedSetup()
+  const code = s.codes[0]
+  const sessions = await Promise.all(Array.from({ length: 4 }, () => login(s.user.username)))
+  const rs = await Promise.all(sessions.map((x) => api('POST', '/api/auth/backup-code', { cookie: x.token, body: { code } })))
+  assert.equal(rs.filter((r) => r.status === 200).length, 1, JSON.stringify(tally(rs)))
+})
+
+test('concurrent totp-setup/finish: exactly one succeeds', async () => {
+  const s = await forcedSetup(false)
+  const code = await codeAt(s.start.secret)
+  const rs = await Promise.all(Array.from({ length: 4 }, () => api('POST', '/api/auth/totp-setup/finish', { cookie: s.a.token, body: { code } })))
+  assert.equal(rs.filter((r) => r.status === 200).length, 1, JSON.stringify(tally(rs)))
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ?', [s.user.id])).n, 10)
 })

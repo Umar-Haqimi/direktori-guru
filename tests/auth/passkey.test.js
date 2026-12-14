@@ -128,3 +128,26 @@ test('password login is also locked per IP after passkey failures share the buck
   for (let i = 0; i < 20; i++) await api('POST', '/api/auth/passkey', { ip: '10.9.8.7', body: { response: { id: 'x', response: { clientDataJSON: 'e30' } } } })
   err(await login(u.username, undefined, { ip: '10.9.8.7' }), 'locked_out')
 })
+
+test('assertion without userHandle is refused', async () => {
+  const { auth } = await setup()
+  const o = await getOptions()
+  err(await api('POST', '/api/auth/passkey', { body: { response: auth.get(o.challenge, 1, undefined) } }), 'passkey_failed')
+})
+
+test('counter regression is refused at the route and the stored counter is unchanged', async () => {
+  const { user, auth, handle } = await setup()
+  const o1 = await getOptions()
+  assert.equal((await api('POST', '/api/auth/passkey', { body: { response: auth.get(o1.challenge, 9, handle) } })).status, 200)
+  const o2 = await getOptions()
+  err(await api('POST', '/api/auth/passkey', { body: { response: auth.get(o2.challenge, 3, handle) } }), 'passkey_failed')
+  assert.equal((await db.get('SELECT counter FROM passkeys WHERE user_id = ?', [user.id])).counter, 9)
+})
+
+test('options are rate-capped per IP (bounds auth_challenges growth)', async () => {
+  const rs = []
+  for (let i = 0; i < 31; i++) rs.push((await api('POST', '/api/auth/options/passkey', { ip: '10.4.4.4' })).status)
+  assert.equal(rs.filter((s) => s === 200).length, 30)
+  assert.equal(rs[30], 429)
+  assert.equal((await api('POST', '/api/auth/options/passkey', { ip: '10.4.4.5' })).status, 200)
+})
