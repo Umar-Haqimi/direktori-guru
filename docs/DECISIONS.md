@@ -218,3 +218,6 @@ On SQLite every transaction runs under `BEGIN IMMEDIATE` through the adapter que
 - **Response modes:** `query` only (`response_modes: ['query']` in client metadata, trap 14). Discovery still advertises `form_post`/`fragment` (v9 has no provider-level switch); clients are refused them — accepted, cosmetic.
 - **Logout hook:** the directory session is deleted only on a genuine RP-initiated `end_session_confirm`. It is NOT deleted on the resume auto-post that oidc-provider sends on an account switch. A top-level cross-site GET to `/oidc/session/end` can still end the directory session when no provider session exists, because the provider auto-posts `logout=yes`. We accept this; the worst case is being signed out.
 - **Known frontend follow-ups (owned by merged T4 / frozen client.js):** (a) a 401 from `/finish` makes the global handler navigate to `/log-masuk` without `?uid`, so the user has to restart sign-in from the app; (b) `/tiada-akses` never calls `/abort`, so the app never receives `access_denied`.
+
+### D-APP-12 — Session expiry keeps the OIDC interaction (W3 gate, orchestrator)
+The global 401 handler in `App.jsx` now carries `?uid=` through to `/log-masuk`, so an expiry in the middle of an app sign-in no longer loses the interaction (D-OIDC-15 follow-up a).

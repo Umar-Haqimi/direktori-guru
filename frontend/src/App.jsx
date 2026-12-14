@@ -29,7 +29,9 @@ function SessionExpiry() {
       qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
       qc.setQueryData(ME, null)
       toast.error(app.sessionExpired, { id: 'session-expired' })
-      navigate('/log-masuk', { replace: true })
+      // Keep an in-flight OIDC interaction (?uid=) so the user returns to the app after signing in again.
+      const uid = new URLSearchParams(window.location.search).get('uid')
+      navigate(uid ? `/log-masuk?uid=${encodeURIComponent(uid)}` : '/log-masuk', { replace: true })
     })
     return () => setSessionExpiredHandler(null)
   }, [qc, navigate])
