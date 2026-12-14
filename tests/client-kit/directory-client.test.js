@@ -147,6 +147,68 @@ test('no role: the directory answers access_denied → DirectoryAuthorizationErr
   else assert.ok(nav.failed)
 })
 
+test('callback rebuilds the redirect_uri: http:// form, other host, bare query or URLSearchParams all succeed', async () => {
+  const kit = mk()
+  const u = await newUser()
+  const forms = [
+    (cb) => 'http://internal.svc:3000' + new URL(cb).pathname + new URL(cb).search, // proxy terminated TLS
+    (cb) => 'http://evil.example/other/path' + new URL(cb).search,
+    (cb) => new URL(cb).search, // bare "?code=..."
+    (cb) => new URL(cb).search.slice(1), // bare "code=..."
+    (cb) => new URL(cb).searchParams, // URLSearchParams
+    (cb) => new URL(new URL(cb).pathname + new URL(cb).search, 'http://x'), // URL object
+  ]
+  for (const f of forms) {
+    const { url, pending } = await kit.start()
+    const nav = await new Browser().navigate(url, { user: asUser(u) })
+    const r = await kit.callback(f(nav.callback.href), pending)
+    assert.equal(r.claims.sub, u.sub)
+  }
+})
+
+test('callback: a really expired pending (clock 11 minutes later) is a state error', async () => {
+  const u = await newUser()
+  const { url, pending } = await mk().start()
+  const nav = await new Browser().navigate(url, { user: asUser(u) })
+  const late = mk({ now: () => Date.now() + 11 * 60e3 })
+  await assert.rejects(late.callback(nav.callback.href, pending), DirectoryStateError)
+  assert.ok((await mk().callback(nav.callback.href, pending)).claims, 'still valid on time')
+})
+
+test('callback: a wrong nonce is detected structurally (JWT claim comparison on "nonce")', async () => {
+  const kit = mk()
+  const { url, pending } = await kit.start()
+  const nav = await new Browser().navigate(url, { user: asUser(await newUser()) })
+  const err = await kit.callback(nav.callback.href, { ...pending, nonce: 'x'.repeat(20) }).catch((e) => e)
+  assert.ok(err instanceof DirectoryNonceError)
+  assert.equal(err.cause.code, 'OAUTH_JWT_CLAIM_COMPARISON_FAILED')
+  assert.equal(err.cause.cause.cause.claim, 'nonce')
+})
+
+test('recheck: a late caller holding the consumed token gets the same settled result (tombstone), no replay', async () => {
+  const kit = mk()
+  const r = await signIn(kit, await newUser())
+  const first = await kit.recheck({ refreshToken: r.tokens.refreshToken })
+  assert.equal(first.status, 'ok')
+  const late = await kit.recheck({ refreshToken: r.tokens.refreshToken })
+  assert.deepEqual(late, first)
+  assert.equal((await kit.recheck({ refreshToken: first.tokens.refreshToken })).status, 'ok', 'grant survived the late caller')
+})
+
+test('logout: any revocation failure (400/401/429/500) still yields the end-session URL with revoked:false', async () => {
+  const u = await newUser()
+  for (const [status, error] of [[400, 'invalid_request'], [401, 'invalid_client'], [429, 'temporarily_unavailable'], [500, 'server_error']]) {
+    const kit = mk({ fetch: (url, o) => (String(url).includes('/token/revocation') ? Response.json({ error }, { status }) : netFetch(url, o)) })
+    const r = await signIn(kit, u)
+    const out = await kit.logout({ refreshToken: r.tokens.refreshToken, idToken: r.tokens.idToken })
+    assert.equal(out.revoked, false, String(status))
+    assert.ok(out.revokeError, 'revokeError exposed')
+    const url = new URL(out.url)
+    assert.equal(url.pathname, '/oidc/session/end')
+    assert.equal(url.searchParams.get('id_token_hint'), r.tokens.idToken)
+  }
+})
+
 test('recheck unreachable when the server is stopped (and never signed_out); 5xx too', async () => {
   const u = await newUser()
   const kit = mk()
@@ -160,4 +222,15 @@ test('recheck unreachable when the server is stopped (and never signed_out); 5xx
   stop()
   assert.deepEqual(await kit.recheck({ refreshToken: warm.tokens.refreshToken }), { status: 'unreachable' })
   assert.deepEqual(await mk().recheck({ refreshToken: warm.tokens.refreshToken }), { status: 'unreachable' }, 'cold discovery too')
+})
+
+test('logout with the directory stopped and a cold cache still yields the end-session URL', async () => {
+  // the server was stopped by the previous test
+  const out = await mk().logout({ refreshToken: 'rt', idToken: 'idt' })
+  assert.equal(out.revoked, false)
+  assert.ok(out.revokeError)
+  const url = new URL(out.url)
+  assert.equal(url.origin + url.pathname, ISSUER.replace(/\/$/, '') + '/oidc/session/end')
+  assert.equal(url.searchParams.get('id_token_hint'), 'idt')
+  assert.equal(url.searchParams.get('post_logout_redirect_uri'), 'https://kelas.umarh.my/')
 })

@@ -42,6 +42,8 @@ export class DirectoryUnreachableError extends DirectoryError {
 const DEFAULT_SCOPE = 'openid profile roles' // no offline_access: the directory issues refresh tokens without it (D-OIDC-8)
 const PENDING_MAX_AGE_MS = 10 * 60 * 1000
 const DISCOVERY_TTL_MS = 60 * 60 * 1000
+const TOMBSTONE_MS = 30 * 1000
+const JWT_CLAIM_COMPARISON = 'OAUTH_JWT_CLAIM_COMPARISON_FAILED' // oauth4webapi's code; openid-client does not re-export it
 
 /**
  * Read the kit's settings from the environment.
@@ -87,11 +89,21 @@ function isNetworkError(e) {
   return false
 }
 
+/** The query string of whatever the app has: a URL, a path+query, a bare "?a=b" / "a=b", or URLSearchParams. */
+function queryOf(x, base) {
+  if (x instanceof URLSearchParams) return x.toString()
+  if (x instanceof URL) return x.search
+  const s = String(x)
+  if (/^\??[^/?#]*=/.test(s)) return new URLSearchParams(s).toString()
+  return new URL(s, base).search
+}
+
 /** @returns {'invalid_grant' | 'unreachable' | 'other'} */
 function classify(e) {
+  const status = statusOf(e) // the HTTP status decides first: a 429/503 may carry an OAuth JSON body
+  if (status !== undefined && (status >= 500 || status === 408 || status === 429)) return 'unreachable'
   if (e instanceof oc.ResponseBodyError) return e.error === 'invalid_grant' ? 'invalid_grant' : 'other'
-  const status = statusOf(e)
-  if (status !== undefined) return status >= 500 || status === 408 || status === 429 ? 'unreachable' : 'other'
+  if (status !== undefined) return 'other'
   return isNetworkError(e) ? 'unreachable' : 'other'
 }
 
@@ -195,7 +207,7 @@ export function createDirectoryClient(options = configFromEnv()) {
   /**
    * Finish a sign-in: validates state, nonce, `iss` and the ID token, exchanges the code with PKCE.
    * Discard `pending` afterwards, success or not (it is single use).
-   * @param {string | URL} currentUrl the full URL the browser was sent back to (path + query)
+   * @param {string | URL | URLSearchParams} currentUrl the URL the browser was sent back to, or just its query. Only the query is used (see below).
    * @param {{ state: string, nonce: string, codeVerifier: string, next?: string, createdAt?: number }} pending what `start` returned
    * @returns {Promise<{ claims: { sub: string, name?: string, preferred_username?: string, role?: string, roles: string[], legacy_id: (string|number|null) }, tokens: { accessToken: string, refreshToken?: string, idToken?: string, expiresAt?: number }, next: string }>}
    * @throws {DirectoryStateError | DirectoryNonceError | DirectoryAuthorizationError | DirectoryUnreachableError}
@@ -203,7 +215,11 @@ export function createDirectoryClient(options = configFromEnv()) {
   async function callback(currentUrl, pending) {
     if (!pending?.state || !pending.nonce || !pending.codeVerifier) throw new DirectoryStateError('no pending sign-in in this session')
     if (pending.createdAt !== undefined && now() - pending.createdAt > PENDING_MAX_AGE_MS) throw new DirectoryStateError('sign-in expired, start again')
-    const url = new URL(currentUrl, redirectUri)
+    // Rebuild the URL from the configured redirectUri + the callback's query. Behind a TLS-terminating proxy the
+    // request URL is http:// or carries an internal host, but the token request's redirect_uri must equal the registered one.
+    const url = new URL(redirectUri)
+    url.search = queryOf(currentUrl, redirectUri)
+    url.hash = ''
     const p = url.searchParams
     if (p.get('state') !== pending.state) throw new DirectoryStateError('state does not match')
     if (p.has('iss') && p.get('iss').replace(/\/$/, '') !== expectedIssuer) throw new DirectoryStateError('iss does not match the configured issuer')
@@ -213,9 +229,9 @@ export function createDirectoryClient(options = configFromEnv()) {
     try {
       t = await oc.authorizationCodeGrant(cfg, url, { pkceCodeVerifier: pending.codeVerifier, expectedState: pending.state, expectedNonce: pending.nonce })
     } catch (e) {
-      if (/nonce/i.test(`${e?.message} ${e?.cause?.message}`)) throw new DirectoryNonceError('nonce does not match', { cause: e })
+      if (e?.code === JWT_CLAIM_COMPARISON && (e.cause?.cause ?? e.cause)?.claim === 'nonce') throw new DirectoryNonceError('nonce does not match', { cause: e })
       if (e instanceof oc.AuthorizationResponseError) throw new DirectoryAuthorizationError(e.error, e.error_description)
-      if (/\bstate\b/i.test(e?.message ?? '') && !(e instanceof oc.ResponseBodyError)) throw new DirectoryStateError('state does not match', { cause: e })
+      // state was compared above, so a state failure from openid-client cannot happen here
       if (classify(e) === 'unreachable') throw new DirectoryUnreachableError('directory unreachable during code exchange', { cause: e })
       throw e
     }
@@ -223,6 +239,7 @@ export function createDirectoryClient(options = configFromEnv()) {
   }
 
   const inflight = new Map() // refresh token -> Promise<result>
+  const tombstones = new Map() // consumed refresh token -> { at, result } for TOMBSTONE_MS
 
   /**
    * Confirm the user still has access, using the refresh token. The directory rotates it: after EVERY `ok`
@@ -235,7 +252,9 @@ export function createDirectoryClient(options = configFromEnv()) {
    * Anything else (invalid_client, bad configuration, unexpected response) is thrown.
    *
    * Concurrent calls with the same refresh token inside this process share ONE request and get the same result
-   * (single-flight). Across processes/instances, serialise per session yourself (see README).
+   * (single-flight), and for 30 s afterwards a late caller still holding the consumed token gets the same settled
+   * `ok`/`signed_out` result instead of replaying a rotated token. `unreachable` and thrown errors are never remembered
+   * (the token was not consumed, so retrying is safe and wanted). Across processes/instances, serialise per session yourself (see README).
    * @param {{ refreshToken: string } | string} session
    * @returns {Promise<{ status: 'ok', claims: ReturnType<typeof toClaims>, tokens: ReturnType<typeof toTokens> } | { status: 'signed_out' } | { status: 'unreachable' }>}
    */
@@ -244,6 +263,9 @@ export function createDirectoryClient(options = configFromEnv()) {
     if (!refreshToken) return Promise.resolve({ status: 'signed_out' }) // nothing to check with: treat as not signed in
     const existing = inflight.get(refreshToken)
     if (existing) return existing
+    for (const [k, v] of tombstones) if (now() - v.at > TOMBSTONE_MS) tombstones.delete(k)
+    const done = tombstones.get(refreshToken)
+    if (done) return Promise.resolve(done.result) // a late caller holding the token we already used: same answer, no replay
     const run = (async () => {
       let cfg
       try {
@@ -255,10 +277,16 @@ export function createDirectoryClient(options = configFromEnv()) {
       }
       try {
         const t = await oc.refreshTokenGrant(cfg, refreshToken)
-        return { status: 'ok', claims: toClaims(t.claims()), tokens: { ...toTokens(t), refreshToken: t.refresh_token ?? refreshToken } }
+        const result = { status: 'ok', claims: toClaims(t.claims()), tokens: { ...toTokens(t), refreshToken: t.refresh_token ?? refreshToken } }
+        tombstones.set(refreshToken, { at: now(), result })
+        return result
       } catch (e) {
         const k = classify(e)
-        if (k === 'invalid_grant') return { status: 'signed_out' }
+        if (k === 'invalid_grant') {
+          const result = { status: 'signed_out' }
+          tombstones.set(refreshToken, { at: now(), result })
+          return result
+        }
         if (k === 'unreachable') return { status: 'unreachable' }
         throw e
       }
@@ -273,17 +301,23 @@ export function createDirectoryClient(options = configFromEnv()) {
    * deleting the app's own session. A failing revocation never blocks the logout: see `revoked`.
    * @param {{ refreshToken?: string, idToken?: string }} session
    * @param {{ postLogoutRedirectUri?: string, state?: string }} [opts]
-   * @returns {Promise<{ url: string, revoked: boolean }>} `revoked` is false when there was no token or the directory could not be reached
+   * @returns {Promise<{ url: string, revoked: boolean, revokeError?: unknown }>} `revoked` is false when there was no token or revocation failed (then `revokeError` says why); the URL is always returned
    */
   async function logout({ refreshToken, idToken } = {}, opts = {}) {
-    const cfg = await config()
+    let cfg = null
     let revoked = false
-    if (refreshToken) {
+    let revokeError
+    try {
+      cfg = await config()
+    } catch (e) {
+      revokeError = e // discovery failed on a cold cache: fall back to the well-known end-session path below
+    }
+    if (refreshToken && cfg) {
       try {
         await oc.tokenRevocation(cfg, refreshToken)
         revoked = true
       } catch (e) {
-        if (classify(e) !== 'unreachable') throw e
+        revokeError = e // 400/401/429/5xx/network: never block the logout
       }
     }
     const params = {}
@@ -291,7 +325,15 @@ export function createDirectoryClient(options = configFromEnv()) {
     if (idToken) params.id_token_hint = idToken
     if (post) params.post_logout_redirect_uri = post
     if (opts.state) params.state = opts.state
-    return { url: oc.buildEndSessionUrl(cfg, params).href, revoked }
+    let url
+    if (cfg) {
+      url = oc.buildEndSessionUrl(cfg, params).href
+    } else {
+      const u = new URL(`${expectedIssuer}/oidc/session/end`)
+      for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+      url = u.href
+    }
+    return refreshToken && !revoked ? { url, revoked, revokeError } : { url, revoked }
   }
 
   return { start, callback, recheck, logout, discover: config, clearDiscoveryCache: () => { cached = null } }
