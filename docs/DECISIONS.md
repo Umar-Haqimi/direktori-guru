@@ -181,3 +181,6 @@ no-role `access_denied` → logout → revocation; `ALL OK`). Paths below are in
 ## Vectors
 
 See `docs/VECTORS.md`.
+
+### D-API-1 — Import history `importedBy` pinned (W1, from T7)
+`GET /api/admin/imports` items: `importedBy: { id, name } | null` (null if the importing user was deleted), same shape as `Leftover.resolvedBy`. `summary` is the same `ImportSummary` returned by the import POST.

@@ -281,7 +281,7 @@ Asia/Kuala_Lumpur, converted to UTC bounds server-side. Actions are listed in §
 | `POST /api/admin/imports/codes` | `{ clientId }` | `201 { code, expiresAt }` — 32 random bytes base64url, shown once, valid 60 min, single use | 404 |
 | `POST /api/admin/imports/preview` | `{ clientId, code, bundle }` | `200 ImportPreview` (does not consume the code) | 400 `import_code_invalid`/`bundle_wrong_app`/`bundle_corrupt`, 409 `bundle_already_imported`, 429 |
 | `POST /api/admin/imports/confirm` | `{ clientId, code, bundle }` | `201 { importId, summary: ImportSummary }` — consumes the code | same |
-| `GET /api/admin/imports` | — | `200 { items: [{ id, clientId, appName, at, importedBy, summary }] }` | |
+| `GET /api/admin/imports` | — | `200 { items: [{ id, clientId, appName, at, importedBy: { id, name } | null, summary: ImportSummary }] }` | |
 | `GET /api/admin/import-leftovers` | `?status=open\|resolved\|all` | `200 { items: Leftover[] }` | |
 | `POST /api/admin/import-leftovers/:id/link` | `{ userId }` | `200 { leftover }` — links legacy id to that user (user_app_links) and grants the legacy role | 409 `leftover_resolved` |
 | `POST /api/admin/import-leftovers/:id/create` | `{ username? }` (required when the legacy username is invalid/taken) | `200 { leftover, user: UserRow }` — new account keeping the imported password hash and TOTP | 409, 422 |
