@@ -208,3 +208,6 @@ A directory `pentadbir` who is not `pemilik` gets 403 `protected_role` when disa
 
 ### D-GAP-1 — Owner transfer is not possible through the API (known limitation)
 Two rules together block it: "at most one holder of a protected role" (D-DB-4) and `last_owner`. The current owner can't grant pemilik to someone else (`protected_taken`), and can't drop their own pemilik first (`last_owner`). The spec does not mention transfer. Deferred: to be raised with the user. A future `POST /api/admin/owner/transfer` (owner only, re-auth, atomic swap) would close the gap.
+
+### D-DB-5 — MySQL check-then-write atomicity (W3, from T11 review)
+On SQLite every transaction runs under `BEGIN IMMEDIATE` through the adapter queue, so the last-owner, protected-taken and username checks are serialised (race-tested). On MySQL those reads take no `FOR UPDATE`. That risk is accepted: at most one `pemilik` holder can exist through the API, only the owner grants protected roles, and unique indexes still back usernames and role holders (unique violations map to 409/skip). Revisit if MySQL becomes the production backend.
