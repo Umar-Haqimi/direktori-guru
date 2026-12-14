@@ -199,3 +199,6 @@ Added to ERRORS/API.md: `directory_app_readonly` 403, `role_key_taken` 409, `rol
 
 ### D-OPS-1 — Owner scripts (W3, from T12)
 `create-owner --username --name [--staff-no]` refuses if any `direktori:pemilik` exists. `reset-owner [--username]` (required when several owners) sets a 7-day temp password with must-change, clears TOTP, backup codes and passkeys, ends sessions, calls revokeUser, audits `owner.reset`, and re-enables the owner if disabled (break-glass must restore access). Both export `main(args, {db, out})`.
+
+### D-API-3 — Keselamatan codes and rules (W3, from T9)
+Added `totp_off` 409 (backup codes while TOTP off) and `totp_already_on` 409 (TOTP setup while on). TOTP disable is refused (`totp_required_by_role`) only when a role requires 2FA AND the user has no passkey (SPEC F11). Password re-checks on /api/me (change, TOTP disable, backup regen) share the per-username login limiter: a stolen session can't brute-force the password, at the cost of possibly locking the owner's sign-in for 15 min — accepted. Passkey-nudge dismiss is not audited.

@@ -45,6 +45,8 @@ SPEC references in brackets.
 | `weak_password` | 422 | Kata laluan mesti sekurang-kurangnya 8 aksara. |
 | `same_password` | 422 | Kata laluan baharu mesti berbeza daripada yang lama. |
 | `totp_required_by_role` | 409 | Peranan anda memerlukan pengesahan dua langkah. Tambah kunci laluan dahulu sebelum mematikan pengesah. |
+| `totp_off` | 409 | Pengesahan dua langkah belum dihidupkan. |
+| `totp_already_on` | 409 | Pengesahan dua langkah sudah dihidupkan. |
 | `no_access` | 403 | Anda tiada akses ke aplikasi ini. |
 | `interaction_expired` | 400 | Permintaan log masuk ini telah tamat. Kembali ke aplikasi dan cuba lagi. |
 | `username_taken` | 409 | Nama pengguna ini sudah digunakan. |
@@ -162,10 +164,10 @@ The provider sends every `/oidc/auth` to `GET /api/interaction/<uid>` (its `inte
 | `POST /api/me/passkeys` | `{ response, deviceName? }` | `201 Passkey` | 400 `passkey_failed` |
 | `PATCH /api/me/passkeys/:id` | `{ deviceName }` | `200 Passkey` | 404 |
 | `DELETE /api/me/passkeys/:id` | — | `200 { ok }` | 409 `totp_required_by_role` (last passkey, TOTP off, role requires 2FA), 404 |
-| `POST /api/me/totp/setup` | — | `200 { secret, uri, qr }` | |
+| `POST /api/me/totp/setup` | — | `200 { secret, uri, qr }` | 409 `totp_already_on` |
 | `POST /api/me/totp/enable` | `{ code }` | `200 { backupCodes }` | 400 `bad_totp` |
 | `POST /api/me/totp/disable` | `{ password }` | `200 { ok }` | 400 `bad_password`, 409 `totp_required_by_role` |
-| `POST /api/me/backup-codes` | `{ password }` | `200 { backupCodes }` (replaces all) | 400 `bad_password`, 409 if TOTP off |
+| `POST /api/me/backup-codes` | `{ password }` | `200 { backupCodes }` (replaces all) | 400 `bad_password`, 409 `totp_off` |
 | `GET /api/me/sessions` | — | `200 { items: Device[] }` | |
 | `DELETE /api/me/sessions/:id` | — | `200 { ok }` (`:id` = `Device.id`) | 404 |
 | `POST /api/me/sessions/end-others` | — | `200 { ended: n }` | |
