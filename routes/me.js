@@ -12,6 +12,7 @@ import { validate } from '../lib/validate.js'
 import { challengeFromResponse, deviceNameFromUA, webauthn } from '../lib/webauthn.js'
 import { clientIp, clearSessionCookie, requireFull, setSessionCookie } from '../middleware/auth.js'
 import { loginUserLimiter, withUserLock } from '../middleware/limits.js'
+import { revokeUser } from '../oidc/revoke.js'
 import { writeAudit } from '../queries/audit.js'
 import {
   countBackupCodesLeft,
@@ -24,7 +25,7 @@ import {
   takeChallenge,
 } from '../queries/credentials.js'
 import { getUserRoleRows } from '../queries/roles.js'
-import { rotateSession } from '../queries/sessions.js'
+import { createSession } from '../queries/sessions.js'
 import {
   deleteBackupCodes,
   deleteOtherSessions,
@@ -104,8 +105,17 @@ router.post('/password', validate('json', PasswordBody), (c) =>
     const rotated = await db.transaction(async (tx) => {
       await setOwnPassword(tx, user.id, hash)
       await auditSelf(tx, c, user, 'password.changed', { via: 'me' })
-      await deleteOtherSessions(tx, user.id, session.id) // a password change ends every other session
-      return rotateSession(tx, session, { stage: 'full', amr: session.amr }) // new token for the current one
+      // ends every directory session (the current one too) and every app grant / refresh token (D-OIDC-15) ...
+      await revokeUser(user.id, { tx })
+      // ... then the current device gets a fresh full session, keeping its sign-in time
+      return createSession(tx, {
+        userId: user.id,
+        stage: 'full',
+        amr: session.amr,
+        ip: session.ip,
+        userAgent: session.userAgent,
+        createdAt: session.createdAt,
+      })
     })
     setSessionCookie(c, rotated.token, 'full')
     return c.json({ ok: true })
@@ -202,6 +212,8 @@ router.post('/totp/enable', validate('json', z.object({ code: z.string().min(1).
   guarded(c, async () => {
     const user = c.get('user')
     const { code } = c.req.valid('json')
+    const key = nameKey(user.username)
+    if (loginUserLimiter.check(key).limited) fail(429, 'locked_out') // same lock as sign-in's second factor
     const challenge = await getTotpSetupChallenge(db, user.id)
     let secret = null
     try {
@@ -211,7 +223,7 @@ router.post('/totp/enable', validate('json', z.object({ code: z.string().min(1).
     }
     const res = secret ? await verifyCode({ code, secret }) : { valid: false }
     if (!res.valid) {
-      loginUserLimiter.hit(nameKey(user.username))
+      loginUserLimiter.hit(key)
       fail(400, 'bad_totp')
     }
     const backupCodes = await db.transaction(async (tx) => {

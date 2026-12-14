@@ -181,11 +181,11 @@ export async function deleteGrantAndTokens(q, grantId) {
   await q.run("DELETE FROM oidc_store WHERE model = 'Grant' AND id = ?", [grantId])
 }
 
-/** Everything an account owns in the store except in-flight interactions: grants, tokens, provider sessions. */
 /** Sub of a user by id / id of a user by sub (null when unknown). */
 export const findUserSub = async (q, id) => (await q.get('SELECT sub FROM users WHERE id = ?', [id]))?.sub ?? null
 export const findUserIdBySub = async (q, sub) => (await q.get('SELECT id FROM users WHERE sub = ?', [sub]))?.id ?? null
 
+/** Everything an account owns in the store except in-flight interactions: grants, tokens, provider sessions. */
 export const deleteAccountRecords = (q, sub) => q.run("DELETE FROM oidc_store WHERE account_id = ? AND model <> 'Interaction'", [sub])
 
 export { TOKEN_MODELS }

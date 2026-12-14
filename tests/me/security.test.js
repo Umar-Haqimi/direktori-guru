@@ -330,3 +330,30 @@ test('state-changing requests need an allowed Origin', async () => {
   const r = await api('POST', '/api/me/passkey-nudge/dismiss', { cookie: token, headers: { origin: 'https://evil.example' } })
   assert.equal(r.status, 403)
 })
+
+test('TOTP enable: refuses while the username is locked, without evaluating the code', async () => {
+  const { user, token } = await signedIn()
+  const s = await api('POST', '/api/me/totp/setup', { cookie: token })
+  for (let i = 0; i < 5; i++) err(await api('POST', '/api/me/totp/enable', { cookie: token, body: { code: '000000' } }), 'bad_totp')
+  // locked now: even the right code is refused and nothing is switched on
+  err(await api('POST', '/api/me/totp/enable', { cookie: token, body: { code: await codeAt(s.body.secret) } }), 'locked_out')
+  assert.equal((await userRow(user.id)).totp_enabled, 0)
+  limits.clearLoginLimits()
+  assert.equal((await api('POST', '/api/me/totp/enable', { cookie: token, body: { code: await codeAt(s.body.secret) } })).status, 200)
+})
+
+test('passkey registration: the challenge is burned when verification throws', async () => {
+  const { token } = await signedIn()
+  const o = (await api('POST', '/api/me/passkeys/options', { cookie: token })).body.options
+  assert.ok(await db.get('SELECT id FROM auth_challenges WHERE id = ?', [o.challenge]))
+  const orig = webauthn.verifyRegistration
+  webauthn.verifyRegistration = async () => {
+    throw new Error('attestation rejected')
+  }
+  try {
+    err(await api('POST', '/api/me/passkeys', { cookie: token, body: { response: reg(o.challenge) } }), 'passkey_failed')
+  } finally {
+    webauthn.verifyRegistration = orig
+  }
+  assert.ok(!(await db.get('SELECT id FROM auth_challenges WHERE id = ?', [o.challenge])))
+})
