@@ -39,8 +39,8 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T12 | Admin API: apps/clients, audit list; owner scripts | F16, F19, F21 | T8 T3 | `routes/admin/apps.js`, `routes/admin/audit.js`, `queries/apps.js`, `queries/audit-list.js`, `scripts/**`, `tests/admin/apps/**` | sonnet | exact redirect URIs; secret once + rotate; break-glass script |
 | T13 | Import backend + export script | F18, traps 2, 8, 9 | T10 T11 | `routes/admin/imports.js`, `queries/imports.js`, `client-kit/scripts/**`, `tests/import/**` | **opus** | fixture counts new/linked/merged/leftover; re-import refused; both apps' TOTP formats decrypt |
 | T14 | Client kit (`directory-client.js`) | §5.4, traps 6, 7, 13 | T10 | `client-kit/lib/**`, `client-kit/README.md`, `tests/client-kit/**` | sonnet | in-process directory: start→callback→recheck ok/signed_out/unreachable |
-| T15 | Migration guides + cutover runbook | F22, §5.4 | T13 T14 | `docs/CLIENT_GUIDE.md`, `docs/MIGRATE-KAWALAN.md`, `docs/MIGRATE-LAPORAN.md`, `docs/CUTOVER.md` | sonnet | real file names in both apps |
-| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
+| T15 | Migration guides + cutover runbook | F22, §5.4 | T13 T14 | `docs/CLIENT_GUIDE.md`, `docs/MIGRATE-KAWALAN.md`, `docs/MIGRATE-LAPORAN.md`, `docs/CUTOVER.md`, `client-kit/README.md` | sonnet | real file names in both apps |
+| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md`, follow-ups: `routes/admin/imports.js`, `tests/import/**`, `frontend/src/pages/admin/apps/validate.js`, `frontend/src/pages/admin/apps/*.test.jsx`, `frontend/src/copy/auth.js`, `frontend/src/pages/auth/NoAccessPage.jsx` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
 
 | T17 | Review follow-ups (non-blocking items from W2–W3 reviews) | §6, D-OIDC-15 | T8–T12 | `middleware/limits.js`, `routes/me.js`, `routes/admin/apps.js`, `queries/oidc.js`, `frontend/src/pages/auth/**`, `frontend/src/api/auth.js`, `tests/me/**`, `tests/admin/apps/**`, `tests/auth/**`, `tests/oidc/**` | sonnet | listed items each tested |
 
@@ -64,5 +64,7 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T9, T12 | merged (W3, first attempt) |
 | T11 | merged (W3; 1 retry — MySQL LIKE escape) |
 | T10 | merged (W3; 2 retries — shared-PC logout, response modes, forced-2FA SPA race) |
-| T13, T14, T17 | running (W4) |
-| T15, T16 | pending |
+| T17 | merged (W4, first attempt) |
+| T14 | merged (W4; 1 retry — proxy redirect_uri, resilient logout, pending storage) |
+| T13 | merged (W4; 2 retries — import account takeover, directory-origin merge, PHC DoS, group-role shield) |
+| T15, T16 | running (W5) |
