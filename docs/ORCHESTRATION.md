@@ -59,5 +59,8 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 |---|---|
 | T1–T7 | merged (W1; T1, T5, T7 needed 1 retry each) |
 | T8 | merged (W2; 2 retries — concurrency-safe rate limits) |
-| T9, T10, T11, T12 | running (W3) |
-| T13–T16 | pending |
+| T9, T12 | merged (W3, first attempt) |
+| T11 | merged (W3; 1 retry — MySQL LIKE escape) |
+| T10 | merged (W3; 2 retries — shared-PC logout, response modes, forced-2FA SPA race) |
+| T13, T14, T17 | running (W4) |
+| T15, T16 | pending |
