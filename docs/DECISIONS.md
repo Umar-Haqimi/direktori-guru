@@ -184,3 +184,12 @@ See `docs/VECTORS.md`.
 
 ### D-API-1 — Import history `importedBy` pinned (W1, from T7)
 `GET /api/admin/imports` items: `importedBy: { id, name } | null` (null if the importing user was deleted), same shape as `Leftover.resolvedBy`. `summary` is the same `ImportSummary` returned by the import POST.
+
+### D-SEC-6 — Equal timing vs imported hashes (W2, from T8 review)
+Equal-timing (F1) holds for hashes with the directory's own argon2 parameters. An imported Kawalan Kelas hash (m=19456) verifies faster than `dummyVerify` (m=65536) until that user's first sign-in rehashes it (trap 10), which leaks existence of not-yet-migrated imported users to a timing attacker. Accepted: the window closes per user on first login, usernames are not secret inside the school, and rate limits still apply.
+
+### D-SEC-7 — Login rate limits are concurrency-safe (W2, from T8 review)
+Check-and-reserve of a login attempt is one synchronous step (no `await` between lock check and reservation): in-flight attempts count against the per-username and per-IP limits, so parallel requests cannot exceed the limit before failures are recorded. Passkey options are capped per IP.
+
+### D-AUD-1 — Passkey sign-in audit rows (W2, from T8 review)
+A successful passkey sign-in writes `login.passkey` (method) AND `login.success` (reached `full`). Counting sign-ins = count `login.success` only.
