@@ -67,6 +67,9 @@ SPEC references in brackets.
 | `bundle_corrupt` | 400 | Fail import rosak atau kod import salah. |
 | `bundle_already_imported` | 409 | Fail ini sudah diimport. |
 | `leftover_resolved` | 409 | Rekod ini sudah diselesaikan. |
+| `name_taken` | 409 | Nama ini sudah digunakan. |
+| `invalid_name` | 422 | Nama tidak boleh kosong. |
+| `invalid_role` | 422 | Peranan tidak sah. |
 | `csv_invalid` | 422 | Fail CSV tidak dapat dibaca. |
 
 ## 1. Sign-in stages [F1–F6]
