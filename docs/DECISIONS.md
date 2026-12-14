@@ -221,3 +221,18 @@ On SQLite every transaction runs under `BEGIN IMMEDIATE` through the adapter que
 
 ### D-APP-12 — Session expiry keeps the OIDC interaction (W3 gate, orchestrator)
 The global 401 handler in `App.jsx` now carries `?uid=` through to `/log-masuk`, so an expiry in the middle of an app sign-in no longer loses the interaction (D-OIDC-15 follow-up a).
+
+### D-KIT-1 — Client kit API shape (W4, from T14)
+`client-kit/lib/directory-client.js` does not keep per-user state and works with any framework. That replaces the `start(c)/callback(c)/logoutUrl()` sketch in SPEC §5.4.
+- `createDirectoryClient(opts | configFromEnv())`
+- `start({next})` → `{url, pending}`. The app keeps `pending` in its own session.
+- `callback(url, pending)` → `{claims, tokens, next}`
+- `recheck({refreshToken})` → `{status: 'ok'|'signed_out'|'unreachable', ...}`. The app must store the rotated refresh token.
+- `logout({refreshToken, idToken})` is async: it revokes, then returns `{url, revoked}`.
+
+Env vars are `DIRECTORY_ISSUER`, `DIRECTORY_CLIENT_ID` and the like, as in SPEC. The default scope is `openid profile roles` (no offline_access, D-OIDC-8). Classification:
+- `signed_out` comes only from `invalid_grant` or a missing refresh token.
+- `unreachable` covers network errors, timeouts, 5xx, 408 and 429.
+- Anything else throws.
+
+Single-flight works per refresh token inside one process. If an app runs more than one instance, it must serialise rechecks per session itself. T15's guides document this shape.
