@@ -2,7 +2,7 @@
 // export-kawalan-kelas.js — run INSIDE the Kawalan Kelas container; writes an encrypted `direktori-import/1` bundle.
 // Self-contained: node:crypto + node:sqlite (or mysql2, already a Kawalan Kelas dependency). Copy this one file in.
 //
-//   IMPORT_CODE=<code from Pentadbiran → Import> node export-kawalan-kelas.js [--out kawalan-kelas.bundle]
+//   IMPORT_CODE=<code from Pentadbiran → Import> node export-kawalan-kelas.js [--out /tmp/kawalan-kelas.bundle]
 //   (or --code <code>; the env var keeps it out of the shell history). APP_SECRET and the APP_DB_* variables are the
 //   ones the app already runs with. Format: docs/IMPORT_FORMAT.md in the directory repo.
 //
@@ -58,7 +58,7 @@ export function toIso(s) {
 
 /** Minimal SELECT-only access: node:sqlite or mysql2 (db.js:8-12 env names). */
 export async function readRows(env, sql) {
-  if ((env.APP_DB_TYPE ?? 'sqlite') === 'mysql') {
+  if (String(env.APP_DB_TYPE ?? 'sqlite').toLowerCase() === 'mysql') {
     const mysql = await import('mysql2/promise')
     const conn = await mysql.createConnection({
       host: env.APP_DB_HOST ?? 'localhost',
@@ -66,6 +66,9 @@ export async function readRows(env, sql) {
       user: env.APP_DB_USER,
       password: env.APP_DB_PASSWORD,
       database: env.APP_DB_NAME,
+      // MySQL's caching_sha2_password without TLS: opt in only on a private network you control
+      allowPublicKeyRetrieval: env.APP_DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true',
+      charset: 'utf8mb4',
       dateStrings: true,
     })
     try {
@@ -126,10 +129,16 @@ export async function main(argv = process.argv.slice(2), env = process.env, log 
   const code = arg(argv, '--code') ?? env.IMPORT_CODE
   if (!code || !/^[A-Za-z0-9_-]{43}$/.test(code)) throw new Error('Give the 43-character import code: IMPORT_CODE=… or --code …')
   if (!env.APP_SECRET) throw new Error('APP_SECRET is not set (use the same value the app runs with)')
-  const out = arg(argv, '--out') ?? `${CLIENT_ID}.bundle`
+  const out = arg(argv, '--out') ?? `/tmp/${CLIENT_ID}.bundle`
   const rows = await readRows(env, SQL)
   const plaintext = buildPlaintext(rows, env.APP_SECRET)
-  writeFileSync(out, encryptBundle(plaintext, code), { mode: 0o600 })
+  const text = encryptBundle(plaintext, code)
+  try {
+    writeFileSync(out, text, { mode: 0o600, flag: 'wx' })
+  } catch (e) {
+    if (e.code === 'EEXIST') throw new Error(`${out} already exists: remove it or choose another file with --out`)
+    throw e
+  }
   log(`${plaintext.users.length} pengguna dieksport ke ${out}`)
   return plaintext.users.length
 }

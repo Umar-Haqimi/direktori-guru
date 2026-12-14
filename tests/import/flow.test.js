@@ -170,11 +170,11 @@ test('Kawalan Kelas after Laporan: merged (newer hash wins, TOTP follows), linke
   const file = await exportBundle('kk', KK_USERS, code)
   const p = await post('imports/preview', admin.token, { clientId: 'kawalan-kelas', code, bundle: file })
   assert.equal(p.status, 200, JSON.stringify(p.body))
-  assert.deepEqual(p.body.counts, { new: 2, linked: 1, merged: 3, leftover: 1 })
+  assert.deepEqual(p.body.counts, { new: 2, linked: 2, merged: 2, leftover: 1 })
   const c = await post('imports/confirm', admin.token, { clientId: 'kawalan-kelas', code, bundle: file })
   assert.equal(c.status, 201, JSON.stringify(c.body))
   const s = c.body.summary
-  assert.deepEqual(counts(s), { new: 2, linked: 1, merged: 3, leftover: 1 })
+  assert.deepEqual(counts(s), { new: 2, linked: 2, merged: 2, leftover: 1 })
 
   const ali = await userByName('ali.hassan')
   const nora = await userByName('nora')
@@ -186,17 +186,17 @@ test('Kawalan Kelas after Laporan: merged (newer hash wins, TOTP follows), linke
   // nora: Laporan password is newer → kept, and so is Laporan's TOTP
   assert.equal(nora.password_hash, LAP_VEC.phc)
   assert.equal(decrypt(nora.totp_secret_enc, config.keys.totp), B32_C)
-  // siti (directory-created, then linked via Laporan): her own newer directory password is kept
+  // siti (directory-created): only linked, her directory credentials are never touched
   assert.notEqual(siti.password_hash, KK_VEC.phc)
+  assert.notEqual(siti.password_hash, LAP_VEC.phc)
   const sort = (a) => [...a].sort((x, y) => x.username.localeCompare(y.username))
   assert.deepEqual(sort(s.passwordKeptFrom), sort([
     { userId: ali.id, username: 'ali.hassan', keptFrom: 'kawalan-kelas' },
     { userId: nora.id, username: 'nora', keptFrom: 'laporan' },
-    { userId: siti.id, username: 'siti.aminah', keptFrom: 'laporan' },
   ]))
   assert.deepEqual(sort(s.totpSourceChanged), sort([
-    { userId: ali.id, username: 'ali.hassan', name: 'Ali Hassan', keptFrom: 'kawalan-kelas' },
-    { userId: nora.id, username: 'nora', name: 'Nora Binti Ali', keptFrom: 'laporan' },
+    { userId: ali.id, username: 'ali.hassan', name: 'Ali Hassan', keptFrom: 'kawalan-kelas', adopted: false },
+    { userId: nora.id, username: 'nora', name: 'Nora Binti Ali', keptFrom: 'laporan', adopted: false },
   ]))
   // links and roles in both apps
   assert.equal((await linkOf(ali.id, 'kawalan-kelas')).legacy_user_id, 10)
@@ -223,7 +223,7 @@ test('Kawalan Kelas after Laporan: merged (newer hash wins, TOTP follows), linke
   assert.equal(h.body.items[1].appName, 'Laporan Disiplin')
   const audit = await db.all("SELECT * FROM audit_log WHERE action = 'import.completed' ORDER BY id")
   assert.equal(audit.length, 2)
-  assert.deepEqual(JSON.parse(audit[1].detail), { clientId: 'kawalan-kelas', new: 2, linked: 1, merged: 3, leftover: 1 })
+  assert.deepEqual(JSON.parse(audit[1].detail), { clientId: 'kawalan-kelas', new: 2, linked: 2, merged: 2, leftover: 1 })
 })
 
 test('a new export of the same app links by legacy id (even with a changed name) and keeps directory roles', async () => {

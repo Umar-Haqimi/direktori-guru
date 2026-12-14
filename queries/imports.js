@@ -1,7 +1,10 @@
 // queries/imports.js — SQL for the import backend (docs/API.md §6.5). `q` is db or a transaction handle.
 // Authorisation and the matching rules live in routes/admin/imports.js; nothing here decides who may do what.
+import { TEMP_PASSWORD_DAYS } from '../config.js'
 import { now } from '../db.js'
 import { newSub, newUserHandle } from '../lib/secrets.js'
+
+const tempExpiry = () => new Date(Date.now() + TEMP_PASSWORD_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
 const placeholders = (n) => Array.from({ length: n }, () => '?').join(',')
 
@@ -64,7 +67,7 @@ export async function listImports(q) {
 // ---------------------------------------------------------------- matching helpers
 
 const USER_COLS = `id, sub, username, name, status, password_hash, must_change_password, password_changed_at,
-  totp_secret_enc, totp_enabled, totp_last_step`
+  totp_secret_enc, totp_enabled, totp_last_step, origin`
 
 export const findUserByUsername = (q, username) => q.get(`SELECT ${USER_COLS} FROM users WHERE username = ?`, [username])
 export const findUserById = (q, id) => q.get(`SELECT ${USER_COLS} FROM users WHERE id = ?`, [id])
@@ -75,6 +78,37 @@ export const findLinkByLegacy = (q, appId, legacyId) =>
 
 export const findLinkOfUser = (q, userId, appId) =>
   q.get('SELECT user_id, legacy_user_id FROM user_app_links WHERE user_id = ? AND app_id = ?', [userId, appId])
+
+/** Does the user directly hold any role of the directory app itself (pentadbir, pemilik, ...)? */
+export const holdsDirectoryRole = async (q, userId) =>
+  !!(await q.get(
+    `SELECT 1 AS x FROM user_roles ur JOIN app_roles ar ON ar.id = ur.app_role_id JOIN apps a ON a.id = ar.app_id
+      WHERE ur.user_id = ? AND a.client_id = 'direktori'`,
+    [userId],
+  ))
+
+/**
+ * The app whose credentials an import account currently carries: the newest audit row that created the account or
+ * replaced its password ('password') / TOTP ('totp') via import. null when unknown.
+ */
+export async function credentialSource(q, userId, kind) {
+  const rows = await q.all(
+    `SELECT action, detail FROM audit_log WHERE target_type = 'user' AND target_id = ? AND action IN ('user.created', 'user.updated')
+      ORDER BY id DESC`,
+    [String(userId)],
+  )
+  for (const r of rows) {
+    let d
+    try {
+      d = JSON.parse(r.detail)
+    } catch {
+      continue
+    }
+    if (d?.via !== 'import' || !d.clientId) continue
+    if (r.action === 'user.created' || (Array.isArray(d.replaced) && d.replaced.includes(kind))) return d.clientId
+  }
+  return null
+}
 
 /** Links of the user to OTHER apps, newest first: [{ client_id, linked_at }]. */
 export const listOtherLinks = (q, userId, appId) =>
@@ -92,8 +126,9 @@ export async function insertImportedUser(tx, u) {
   const at = now()
   const r = await tx.run(
     `INSERT INTO users (sub, username, name, status, password_hash, must_change_password, password_changed_at,
-        totp_secret_enc, totp_enabled, totp_last_step, webauthn_user_handle, created_at, disabled_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        totp_secret_enc, totp_enabled, totp_last_step, webauthn_user_handle, created_at, disabled_at,
+        temp_password_expires_at, origin)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import')`,
     [
       newSub(),
       u.username,
@@ -108,6 +143,7 @@ export async function insertImportedUser(tx, u) {
       newUserHandle(),
       at,
       u.disabled ? at : null,
+      u.mustChangePassword ? tempExpiry() : null,
     ],
   )
   return r.lastInsertId
@@ -116,9 +152,9 @@ export async function insertImportedUser(tx, u) {
 /** Replace the credentials of an existing account with an imported set. */
 export const setCredentials = (tx, id, c) =>
   tx.run(
-    `UPDATE users SET password_hash = ?, password_changed_at = ?, must_change_password = ?, temp_password_expires_at = NULL
+    `UPDATE users SET password_hash = ?, password_changed_at = ?, must_change_password = ?, temp_password_expires_at = ?
       WHERE id = ?`,
-    [c.passwordHash, c.passwordChangedAt, c.mustChangePassword ? 1 : 0, id],
+    [c.passwordHash, c.passwordChangedAt, c.mustChangePassword ? 1 : 0, c.mustChangePassword ? tempExpiry() : null, id],
   )
 
 export const setTotp = (tx, id, secretEnc, lastStep) =>
@@ -191,13 +227,15 @@ export const getLeftoverRaw = (q, id) =>
     [id],
   )
 
-/** True only for the caller that resolves it (two racing actions cannot both win). */
-export async function resolveLeftover(tx, id, { by, resolution }) {
-  const r = await tx.run('UPDATE import_leftovers SET resolved_at = ?, resolved_by = ?, resolution = ? WHERE id = ? AND resolved_at IS NULL', [
-    now(),
-    by,
-    resolution,
-    id,
-  ])
+/**
+ * First statement of every leftover action: claim it. True only for the one caller that flips resolved_at, so two
+ * racing actions cannot both proceed (the loser rolls back and answers 409 leftover_resolved).
+ */
+export async function claimLeftover(tx, id, by) {
+  const r = await tx.run('UPDATE import_leftovers SET resolved_at = ?, resolved_by = ? WHERE id = ? AND resolved_at IS NULL', [now(), by, id])
   return r.changes === 1
 }
+
+/** Fill in the outcome of a claimed leftover and drop its encrypted credentials. */
+export const finishLeftover = (tx, id, resolution) =>
+  tx.run('UPDATE import_leftovers SET resolution = ?, payload_enc = NULL WHERE id = ?', [resolution, id])

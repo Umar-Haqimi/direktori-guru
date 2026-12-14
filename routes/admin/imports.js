@@ -12,11 +12,13 @@ import { BundleError, decryptBundle } from '../../lib/bundle.js'
 import { fail } from '../../lib/errors.js'
 import { isUniqueViolation } from '../../lib/db-adapter.js'
 import { namesMatch } from '../../lib/names.js'
+import { parsePhc } from '../../lib/passwords.js'
 import { createRateLimiter } from '../../lib/rate-limit.js'
 import { isOwner } from '../../lib/roles.js'
 import { decrypt, encrypt, newToken, sha256Hex } from '../../lib/secrets.js'
 import { validate } from '../../lib/validate.js'
 import { clientIp, requireDirectoryAdmin } from '../../middleware/auth.js'
+import { revokeUser } from '../../oidc/revoke.js'
 import * as A from '../../queries/admin-users.js'
 import { writeAudit } from '../../queries/audit.js'
 import * as Q from '../../queries/imports.js'
@@ -59,6 +61,34 @@ router.post('/imports/codes', validate('json', CodeBody), async (c) => {
 
 // ---------------------------------------------------------------- planning (shared by preview and confirm)
 
+const MAX_USERS = 5000
+const MAX_INT32 = 2 ** 31 - 1
+const MAX_TOTP_B32 = 128
+
+/**
+ * Row checks beyond the Zod schema (IMPORT_FORMAT §4 step 4). Any failing row rejects the whole bundle as
+ * bundle_corrupt. Normalises password_changed_at to ISO. Nothing from the rows is echoed in the error.
+ */
+function validateRows(data) {
+  const bad = () => fail(400, 'bundle_corrupt')
+  if (data.users.length > MAX_USERS) bad()
+  const nowMs = Date.now()
+  const maxStep = Math.floor(nowMs / 30000) + 1 // current step, +1 for the ±1 step verification window
+  for (const u of data.users) {
+    if (u.legacy_id > MAX_INT32) bad()
+    if (!u.name.trim() || u.name.length > 255 || !u.username.trim() || u.username.length > 255 || u.role.length > 32) bad()
+    const phc = parsePhc(u.password_hash)
+    if (u.password_hash.length > 255 || !phc || phc.memory > 131072 || phc.passes > 10 || phc.parallelism > 8) bad()
+    const t = Date.parse(u.password_changed_at)
+    if (Number.isNaN(t) || t > nowMs + 5 * 60 * 1000) bad()
+    u.password_changed_at = new Date(t).toISOString()
+    if (u.totp_secret != null) {
+      if (u.totp_secret.length < 16 || u.totp_secret.length > MAX_TOTP_B32 || encrypt(u.totp_secret, config.keys.totp).length > 255) bad()
+      if (u.totp_last_step != null && (u.totp_last_step < 0 || u.totp_last_step > maxStep)) bad()
+    } else if (u.totp_last_step != null && (u.totp_last_step < 0 || u.totp_last_step > maxStep)) bad()
+  }
+}
+
 /**
  * Open and check a bundle in the order of docs/IMPORT_FORMAT.md §4 / the task brief:
  * code valid + unused + unexpired + bound to the app (import_code_invalid, rate limited) → decrypt (bundle_corrupt)
@@ -84,25 +114,37 @@ async function openBundle(c, { clientId, code, bundle }) {
     if (err instanceof BundleError) fail(400, err.code)
     throw err
   }
+  validateRows(data)
   const sha = sha256Hex(bundle)
   if (await Q.findImportBySha(db, app.id, sha)) fail(409, 'bundle_already_imported')
   return { app, codeHash, data, sha, ip }
 }
 
-/** Compare the bundle's credentials with an existing account that came from another app's import (trap 8). */
-function decideMerge(existing, otherLinks, u, app) {
-  const existingSource = otherLinks[0].client_id
+/** Does an import/leftover link have to leave this account's credentials alone? Directory roles and protected roles (D-IMP-1). */
+const isShielded = async (q, userId) => (await Q.holdsDirectoryRole(q, userId)) || (await A.holdsProtectedRole(q, userId))
+
+/** Only accounts that an import created can be merged; directory-created accounts are only ever linked. */
+const canMerge = async (q, existing, others) => existing.origin === 'import' && others.length > 0 && !(await isShielded(q, existing.id))
+
+/** Compare the bundle's credentials with an import-created account that came from another app (trap 8). */
+async function decideMerge(q, existing, otherLinks, u, app) {
+  const fallback = otherLinks[0].client_id
+  const pwSource = (await Q.credentialSource(q, existing.id, 'password')) ?? fallback
   const sameHash = existing.password_hash === u.password_hash
   const bundleWins = !sameHash && Date.parse(u.password_changed_at) > Date.parse(existing.password_changed_at)
   const d = {
     setPassword: bundleWins,
-    passwordKeptFrom: sameHash ? null : bundleWins ? app.client_id : existingSource,
+    passwordKeptFrom: sameHash ? null : bundleWins ? app.client_id : pwSource,
     totp: 'keep',
     totpSourceChanged: null,
+    totpAdopted: false,
   }
   const existingHas = !!(existing.totp_enabled && existing.totp_secret_enc)
-  if (u.totp_secret && !existingHas) d.totp = 'adopt'
-  else if (u.totp_secret && existingHas) {
+  if (u.totp_secret && !existingHas) {
+    d.totp = 'adopt'
+    d.totpAdopted = true
+    d.totpSourceChanged = app.client_id
+  } else if (u.totp_secret && existingHas) {
     let same = false
     try {
       same = decrypt(existing.totp_secret_enc, config.keys.totp) === u.totp_secret
@@ -110,21 +152,35 @@ function decideMerge(existing, otherLinks, u, app) {
     if (!same) {
       // both have TOTP: the secret follows the kept password; the other app's authenticator entry stops working
       d.totp = bundleWins ? 'adopt' : 'keep'
-      d.totpSourceChanged = bundleWins ? app.client_id : existingSource
+      d.totpSourceChanged = bundleWins ? app.client_id : ((await Q.credentialSource(q, existing.id, 'totp')) ?? fallback)
     }
   }
   return d
 }
 
-async function applyMerge(tx, existing, u, d) {
+async function applyMerge(tx, existing, u, d, { app, actor, ip }) {
+  const replaced = []
   if (d.setPassword) {
     await Q.setCredentials(tx, existing.id, {
       passwordHash: u.password_hash,
       passwordChangedAt: u.password_changed_at,
       mustChangePassword: u.must_change_password,
     })
+    replaced.push('password')
   }
-  if (d.totp === 'adopt') await Q.setTotp(tx, existing.id, encrypt(u.totp_secret, config.keys.totp), u.totp_last_step)
+  if (d.totp === 'adopt') {
+    await Q.setTotp(tx, existing.id, encrypt(u.totp_secret, config.keys.totp), u.totp_last_step)
+    replaced.push('totp')
+  }
+  if (replaced.length) {
+    // the old credentials may be in use elsewhere: end sessions and grants
+    await revokeUser(existing.id, { tx })
+    // detail keys 'password'/'totp' would be scrubbed by writeAudit; the list names what was replaced
+    await writeAudit(tx, {
+      actor, action: 'user.updated', targetType: 'user', targetId: existing.id, appId: app.id, ip,
+      detail: { via: 'import', clientId: app.client_id, replaced },
+    })
+  }
 }
 
 /**
@@ -152,7 +208,6 @@ async function plan(q, app, data, actorRows) {
   const seenLegacy = new Set()
   const claimed = new Set() // directory user ids already matched by an earlier row
   const newNames = new Set()
-  const owner = isOwner(actorRows)
   const out = (item, outcome, reason = null, user = null) => {
     const row = {
       legacyId: item.legacy_id,
@@ -171,12 +226,11 @@ async function plan(q, app, data, actorRows) {
   const existingMatch = async (item, existing) => {
     claimed.add(existing.id)
     const others = await Q.listOtherLinks(q, existing.id, app.id)
-    // an account the actor may not alter (protected-role holder, D-SEC-8) is linked but its credentials stay as they are
-    const touchable = owner || !(await A.holdsProtectedRole(q, existing.id))
-    if (others.length) {
+    // only import-created accounts are merged; directory accounts and role holders keep their credentials (D-IMP-1)
+    if (await canMerge(q, existing, others)) {
       const e = out(item, 'merged', null, existing)
       e.existing = existing
-      e.merge = touchable ? decideMerge(existing, others, item, app) : null
+      e.merge = await decideMerge(q, existing, others, item, app)
       return e
     }
     const e = out(item, 'linked', null, existing)
@@ -196,6 +250,7 @@ async function plan(q, app, data, actorRows) {
     if (link) {
       const existing = await Q.findUserById(q, link.user_id)
       if (claimed.has(existing.id)) out(item, 'leftover', 'duplicate', existing)
+      else if (normUsername(existing.username) !== uname && !namesMatch(existing.name, item.name)) out(item, 'leftover', 'name_mismatch', existing)
       else await existingMatch(item, existing)
       continue
     }
@@ -208,7 +263,7 @@ async function plan(q, app, data, actorRows) {
       if (newNames.has(uname)) out(item, 'leftover', 'duplicate')
       else {
         newNames.add(uname)
-        out(item, 'new').username = item.username
+        out(item, 'new')
       }
       continue
     }
@@ -237,6 +292,19 @@ const leftoverPayload = (u) =>
   })
 
 /** Write the plan. Runs inside the confirm transaction. TOTP secrets are re-encrypted here, immediately (trap 9). */
+const importedUser = (item, username, totpEnc) => ({
+  username,
+  name: item.name,
+  disabled: item.disabled,
+  passwordHash: item.password_hash,
+  mustChangePassword: item.must_change_password,
+  passwordChangedAt: item.password_changed_at,
+  totpSecretEnc: totpEnc,
+  totpLastStep: item.totp_last_step,
+})
+const auditCreated = (tx, { actor, app, userId, ip }) =>
+  writeAudit(tx, { actor, action: 'user.created', targetType: 'user', targetId: userId, appId: app.id, ip, detail: { via: 'import', clientId: app.client_id } })
+
 async function apply(tx, p, { app, importId, actor, actorRows, ip }) {
   const summary = { ...p.counts, totpSourceChanged: [], passwordKeptFrom: [] }
   for (const { row, item, existing, merge } of p.rows) {
@@ -254,23 +322,17 @@ async function apply(tx, p, { app, importId, actor, actorRows, ip }) {
     }
     let userId
     if (row.outcome === 'new') {
-      userId = await Q.insertImportedUser(tx, {
-        username: normUsername(item.username),
-        name: item.name,
-        disabled: item.disabled,
-        passwordHash: item.password_hash,
-        mustChangePassword: item.must_change_password,
-        passwordChangedAt: item.password_changed_at,
-        totpSecretEnc: item.totp_secret ? encrypt(item.totp_secret, config.keys.totp) : null,
-        totpLastStep: item.totp_last_step,
-      })
+      userId = await Q.insertImportedUser(tx, importedUser(item, normUsername(item.username), item.totp_secret ? encrypt(item.totp_secret, config.keys.totp) : null))
+      await auditCreated(tx, { actor, app, userId, ip })
     } else {
       userId = existing.id
       if (merge) {
-        await applyMerge(tx, existing, item, merge)
+        await applyMerge(tx, existing, item, merge, { app, actor, ip })
         if (merge.passwordKeptFrom) summary.passwordKeptFrom.push({ userId, username: existing.username, keptFrom: merge.passwordKeptFrom })
         if (merge.totpSourceChanged) {
-          summary.totpSourceChanged.push({ userId, username: existing.username, name: existing.name, keptFrom: merge.totpSourceChanged })
+          summary.totpSourceChanged.push({
+            userId, username: existing.username, name: existing.name, keptFrom: merge.totpSourceChanged, adopted: merge.totpAdopted,
+          })
         }
       }
     }
@@ -346,12 +408,16 @@ router.get('/import-leftovers', validate('query', StatusQuery), async (c) => {
   return c.json({ items: await Q.listLeftovers(db, c.req.valid('query').status) })
 })
 
-/** Load an open leftover or throw 404 / 409 leftover_resolved. */
-async function openLeftover(q, id) {
-  const raw = await Q.getLeftoverRaw(q, id)
-  if (!raw) fail(404, 'not_found')
-  if (raw.resolved_at) fail(409, 'leftover_resolved')
-  return raw
+/**
+ * First statement of every leftover action: claim it (UPDATE ... WHERE resolved_at IS NULL). 404 when it does not
+ * exist, 409 leftover_resolved when somebody else got there first. A failure later in the transaction rolls the claim back.
+ */
+async function claimOpenLeftover(tx, id, actor) {
+  if (!(await Q.claimLeftover(tx, id, actor.id))) {
+    if (!(await Q.getLeftoverRaw(tx, id))) fail(404, 'not_found')
+    fail(409, 'leftover_resolved')
+  }
+  return Q.getLeftoverRaw(tx, id)
 }
 
 const readPayload = (raw) => JSON.parse(decrypt(raw.payload_enc, config.keys.leftovers))
@@ -373,28 +439,35 @@ router.post('/import-leftovers/:id/link', validate('json', LinkBody), async (c) 
   const actor = actorOf(c)
   const actorRows = c.get('roleRows')
   const ip = clientIp(c)
-  const leftover = await db.transaction(async (tx) => {
-    const raw = await openLeftover(tx, id)
-    const app = appOfLeftover(raw)
-    const target = (await Q.findUserById(tx, userId)) ?? fail(404, 'not_found')
-    const owner = isOwner(actorRows)
-    if (!owner && (await A.holdsProtectedRole(tx, target.id))) fail(403, 'protected_role')
-    if ((await Q.findLinkOfUser(tx, target.id, app.id)) || (await Q.findLinkByLegacy(tx, app.id, raw.legacy_user_id))) {
-      fail(409, 'username_taken', ALREADY_LINKED)
-    }
-    const item = asItem(raw, readPayload(raw))
-    const others = await Q.listOtherLinks(tx, target.id, app.id)
-    if (others.length) await applyMerge(tx, target, item, decideMerge(target, others, item, app))
-    await Q.insertLink(tx, { userId: target.id, appId: app.id, legacyId: item.legacy_id })
-    await grantLegacyRole(tx, { userId: target.id, app, roleKey: raw.legacy_role, actor, actorRows, ip })
-    if (!(await Q.resolveLeftover(tx, id, { by: actor.id, resolution: `linked:${target.id}` }))) fail(409, 'leftover_resolved')
-    await writeAudit(tx, {
-      actor, action: 'leftover.linked', targetType: 'leftover', targetId: id, appId: app.id, ip,
-      detail: { clientId: app.client_id, legacyUserId: item.legacy_id, userId: target.id },
+  try {
+    const leftover = await db.transaction(async (tx) => {
+      const raw = await claimOpenLeftover(tx, id, actor)
+      const app = appOfLeftover(raw)
+      const target = (await Q.findUserById(tx, userId)) ?? fail(404, 'not_found')
+      const owner = isOwner(actorRows)
+      if (!owner && (await A.holdsProtectedRole(tx, target.id))) fail(403, 'protected_role')
+      if ((await Q.findLinkOfUser(tx, target.id, app.id)) || (await Q.findLinkByLegacy(tx, app.id, raw.legacy_user_id))) {
+        fail(409, 'username_taken', ALREADY_LINKED)
+      }
+      const item = asItem(raw, readPayload(raw))
+      const others = await Q.listOtherLinks(tx, target.id, app.id)
+      if (await canMerge(tx, target, others)) {
+        await applyMerge(tx, target, item, await decideMerge(tx, target, others, item, app), { app, actor, ip })
+      }
+      await Q.insertLink(tx, { userId: target.id, appId: app.id, legacyId: item.legacy_id })
+      await grantLegacyRole(tx, { userId: target.id, app, roleKey: raw.legacy_role, actor, actorRows, ip })
+      await Q.finishLeftover(tx, id, `linked:${target.id}`)
+      await writeAudit(tx, {
+        actor, action: 'leftover.linked', targetType: 'leftover', targetId: id, appId: app.id, ip,
+        detail: { clientId: app.client_id, legacyUserId: item.legacy_id, userId: target.id },
+      })
+      return Q.getLeftover(tx, id)
     })
-    return Q.getLeftover(tx, id)
-  })
-  return c.json({ leftover })
+    return c.json({ leftover })
+  } catch (err) {
+    if (isUniqueViolation(err)) fail(409, 'username_taken', ALREADY_LINKED)
+    throw err
+  }
 })
 
 const CreateBody = z.object({ username: z.string().max(100).optional() })
@@ -408,7 +481,7 @@ router.post('/import-leftovers/:id/create', validate('json', CreateBody), async 
   let result
   try {
     result = await db.transaction(async (tx) => {
-      const raw = await openLeftover(tx, id)
+      const raw = await claimOpenLeftover(tx, id, actor)
       const app = appOfLeftover(raw)
       const username = normUsername(b.username ?? raw.legacy_username)
       if (!USERNAME_RE.test(username)) fail(422, 'invalid_username')
@@ -416,19 +489,11 @@ router.post('/import-leftovers/:id/create', validate('json', CreateBody), async 
       if (await Q.findLinkByLegacy(tx, app.id, raw.legacy_user_id)) fail(409, 'username_taken', ALREADY_LINKED)
       const item = asItem(raw, readPayload(raw))
       // keeps the imported hash and TOTP (re-encrypted with the directory key), like a first-time import
-      const userId = await Q.insertImportedUser(tx, {
-        username,
-        name: item.name,
-        disabled: item.disabled,
-        passwordHash: item.password_hash,
-        mustChangePassword: item.must_change_password,
-        passwordChangedAt: item.password_changed_at,
-        totpSecretEnc: item.totp_secret ? encrypt(item.totp_secret, config.keys.totp) : null,
-        totpLastStep: item.totp_last_step,
-      })
+      const userId = await Q.insertImportedUser(tx, importedUser(item, username, item.totp_secret ? encrypt(item.totp_secret, config.keys.totp) : null))
+      await auditCreated(tx, { actor, app, userId, ip })
       await Q.insertLink(tx, { userId, appId: app.id, legacyId: item.legacy_id })
       await grantLegacyRole(tx, { userId, app, roleKey: raw.legacy_role, actor, actorRows, ip })
-      if (!(await Q.resolveLeftover(tx, id, { by: actor.id, resolution: `created:${userId}` }))) fail(409, 'leftover_resolved')
+      await Q.finishLeftover(tx, id, `created:${userId}`)
       await writeAudit(tx, {
         actor, action: 'leftover.created', targetType: 'leftover', targetId: id, appId: app.id, ip,
         detail: { clientId: app.client_id, legacyUserId: item.legacy_id, userId, username },
@@ -445,16 +510,21 @@ router.post('/import-leftovers/:id/create', validate('json', CreateBody), async 
 router.post('/import-leftovers/:id/ignore', async (c) => {
   const id = idParam(c.req.param('id'))
   const actor = actorOf(c)
-  const leftover = await db.transaction(async (tx) => {
-    const raw = await openLeftover(tx, id)
-    if (!(await Q.resolveLeftover(tx, id, { by: actor.id, resolution: 'ignored' }))) fail(409, 'leftover_resolved')
-    await writeAudit(tx, {
-      actor, action: 'leftover.ignored', targetType: 'leftover', targetId: id, appId: raw.app_id, ip: clientIp(c),
-      detail: { clientId: raw.client_id, legacyUserId: Number(raw.legacy_user_id) },
+  try {
+    const leftover = await db.transaction(async (tx) => {
+      const raw = await claimOpenLeftover(tx, id, actor)
+      await Q.finishLeftover(tx, id, 'ignored')
+      await writeAudit(tx, {
+        actor, action: 'leftover.ignored', targetType: 'leftover', targetId: id, appId: raw.app_id, ip: clientIp(c),
+        detail: { clientId: raw.client_id, legacyUserId: Number(raw.legacy_user_id) },
+      })
+      return Q.getLeftover(tx, id)
     })
-    return Q.getLeftover(tx, id)
-  })
-  return c.json({ leftover })
+    return c.json({ leftover })
+  } catch (err) {
+    if (isUniqueViolation(err)) fail(409, 'username_taken')
+    throw err
+  }
 })
 
 export default router
