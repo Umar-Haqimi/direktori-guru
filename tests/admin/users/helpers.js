@@ -4,16 +4,18 @@
 import { registerHooks } from 'node:module'
 
 globalThis.__revoked = []
+const realUrl = new URL('../../../oidc/revoke.js', import.meta.url).href
+// re-export everything real; only revokeUser is replaced (a local export wins over `export *`)
 const recorder = `
+export * from ${JSON.stringify(realUrl + '?real')}
 export async function revokeUser(userId, opts = {}) {
   globalThis.__revoked.push({ userId, hasTx: !!opts.tx })
 }
-export async function revokeClient() {}
 `
 registerHooks({
   resolve(specifier, context, next) {
     const r = next(specifier, context)
-    if (r.url.endsWith('/oidc/revoke.js')) return { ...r, url: `data:text/javascript,${encodeURIComponent(recorder)}`, shortCircuit: true }
+    if (r.url.endsWith('/oidc/revoke.js')) /* the '?real' URL does not end this way, so it is not intercepted */ return { ...r, url: `data:text/javascript,${encodeURIComponent(recorder)}`, shortCircuit: true }
     return r
   },
 })

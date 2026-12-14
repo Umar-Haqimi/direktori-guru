@@ -105,7 +105,7 @@ const CreateBody = z.object({
 router.post('/', requireDirectoryAdmin, validate('json', CreateBody), async (c) => {
   const b = c.req.valid('json')
   const name = cleanName(b.name)
-  if (!name) fail(422, 'invalid_name', 'Nama diperlukan.')
+  if (!name) fail(422, 'invalid_name', 'Nama tidak boleh kosong.')
   const username = cleanUsername(b.username)
   const tempPassword = generateTempPassword()
   const passwordHash = await hashPassword(tempPassword)
@@ -209,19 +209,28 @@ router.post('/csv/import', requireDirectoryAdmin, validate('json', CsvBody), asy
   const created = await db.transaction(async (tx) => {
     const slips = []
     for (const { r, tempPassword, passwordHash } of prepared) {
+      const taken = () => skipped.push({ ...r, errors: [ERRORS.username_taken.detail] })
       if (await A.usernameTaken(tx, r.username)) {
         // taken since the check above: skip this row, keep the rest of the import atomic
-        skipped.push({ ...r, errors: [ERRORS.username_taken.detail] })
+        taken()
         continue
       }
-      const id = await A.insertTeacher(tx, {
-        name: r.name,
-        username: r.username,
-        staffNo: optional(r.staffNo),
-        phone: optional(r.phone),
-        passwordHash,
-        tempExpiresAt: expiresAt,
-      })
+      let id
+      try {
+        // a failed INSERT does not abort the surrounding transaction on SQLite or MySQL
+        id = await A.insertTeacher(tx, {
+          name: r.name,
+          username: r.username,
+          staffNo: optional(r.staffNo),
+          phone: optional(r.phone),
+          passwordHash,
+          tempExpiresAt: expiresAt,
+        })
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err
+        taken() // lost a race with a concurrent insert of the same username
+        continue
+      }
       await writeAudit(tx, { actor, action: 'user.created', targetType: 'user', targetId: id, ip, detail: { username: r.username, via: 'csv' } })
       slips.push(slipFor(r, tempPassword, expiresAt))
     }
@@ -258,7 +267,7 @@ router.patch('/:id', requireDirectoryAdmin, validate('json', PatchBody), async (
   const patch = {}
   if (b.name !== undefined) {
     patch.name = cleanName(b.name)
-    if (!patch.name) fail(422, 'invalid_name', 'Nama diperlukan.')
+    if (!patch.name) fail(422, 'invalid_name', 'Nama tidak boleh kosong.')
   }
   if (b.username !== undefined) patch.username = cleanUsername(b.username)
   if ('staffNo' in b) patch.staffNo = optional(b.staffNo)
@@ -303,8 +312,10 @@ router.post('/:id/disable', requireDirectoryAdmin, async (c) => {
 router.post('/:id/enable', requireDirectoryAdmin, async (c) => {
   const id = idParam(c.req.param('id'))
   const actor = actorOf(c)
+  const rows = c.get('roleRows')
   await db.transaction(async (tx) => {
     const target = await loadTarget(tx, id)
+    await assertMayTouch(tx, rows, id)
     if (target.status === 'active') return
     await A.setEnabled(tx, id)
     await writeAudit(tx, { actor, action: 'user.enabled', targetType: 'user', targetId: id, ip: clientIp(c) })
@@ -385,6 +396,9 @@ router.put('/:id/roles/:clientId', requireAdminArea, validate('json', RoleBody),
     // the target's CURRENT role counts too: a manager can't demote or replace a protected role they couldn't grant
     const verdict = canSetRole(rows, clientId, role, current)
     if (!verdict.ok) fail(403, verdict.code)
+
+    // getDirectRole sees only the highest-ranked direct role but setDirectRole replaces ALL of them in the app
+    if (!isOwner(rows) && (await A.holdsProtectedInApp(tx, id, app.id))) fail(403, 'protected_role')
 
     if (current?.id === role?.id) return // nothing to change
 

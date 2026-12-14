@@ -33,8 +33,12 @@ export async function getUserRows(q, ids, { clientIds = null } = {}) {
     roleParams,
   )
   const byUser = new Map()
+  const seenRole = new Set() // a role mapped by several of the user's groups is listed once
   for (const r of [...direct, ...viaGroup]) {
     if (clientIds && !clientIds.includes(r.client_id)) continue
+    const k = `${r.user_id}|${r.client_id}|${r.role_key}|${r.source}`
+    if (seenRole.has(k)) continue
+    seenRole.add(k)
     if (!byUser.has(r.user_id)) byUser.set(r.user_id, [])
     byUser.get(r.user_id).push(r)
   }
@@ -72,7 +76,8 @@ export async function getUserRow(q, id, opts) {
 /** Cheap existence + status read: { id, sub, username, name, status } or null. */
 export const findUserBasic = (q, id) => q.get('SELECT id, sub, username, name, status FROM users WHERE id = ?', [id])
 
-const likeEscape = (s) => s.replace(/[\\%_]/g, (m) => `\\${m}`)
+// '!' is the escape character: a backslash would be eaten by MySQL's string parsing and break the ESCAPE clause
+const likeEscape = (s) => s.replace(/[!%_]/g, (m) => `!${m}`)
 
 /**
  * Filtered, paged list. `scope`: null (directory admin) or the managed client ids (app manager) — role/app filters are
@@ -83,7 +88,7 @@ export async function listUserIds(q, { q: term, status, app, role, group, page, 
   const params = []
   if (term) {
     const like = `%${likeEscape(term.toLowerCase())}%`
-    where.push(`(LOWER(u.name) LIKE ? ESCAPE '\\' OR LOWER(u.username) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(u.staff_no, '')) LIKE ? ESCAPE '\\')`)
+    where.push(`(LOWER(u.name) LIKE ? ESCAPE '!' OR LOWER(u.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.staff_no, '')) LIKE ? ESCAPE '!')`)
     params.push(like, like, like)
   }
   if (status) {
@@ -267,6 +272,16 @@ export async function holdsOwnerRole(q, userId) {
     `SELECT 1 AS x FROM user_roles ur JOIN app_roles ar ON ar.id = ur.app_role_id JOIN apps a ON a.id = ar.app_id
       WHERE ur.user_id = ? AND a.client_id = 'direktori' AND ar.role_key = 'pemilik'`,
     [userId],
+  )
+  return !!r
+}
+
+/** Does the user directly hold ANY protected role in this app (not just the highest-ranked direct role)? */
+export async function holdsProtectedInApp(q, userId, appId) {
+  const r = await q.get(
+    `SELECT 1 AS x FROM user_roles ur JOIN app_roles ar ON ar.id = ur.app_role_id
+      WHERE ur.user_id = ? AND ar.app_id = ? AND ar.protected = 1`,
+    [userId, appId],
   )
   return !!r
 }
