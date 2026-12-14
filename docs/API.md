@@ -125,11 +125,14 @@ replaced (`lib/passwords.needsRehash`). [trap 10]
 
 ## 3. `/api/interaction/:uid` — OIDC interaction [F7, F9]
 
-The provider sends every `/oidc/auth` to `${ORIGIN}/log-masuk?uid=<uid>` (SPA route). The SPA calls:
+The provider sends every `/oidc/auth` to `GET /api/interaction/<uid>` (its `interactions.url`), which answers
+**303 → `${ORIGIN}/log-masuk?uid=<uid>`**. The provider's `_interaction` cookie is path-scoped to
+`/api/interaction/<uid>`, so every call that needs it lives under that path (D-OIDC-3). The SPA calls:
 
 | Method & path | Body | Success | Errors |
 |---|---|---|---|
-| `GET /api/interaction/:uid` | — | `200 { uid, client: { clientId, name }, session: 'none'\|'partial'\|'full', canFinish: boolean, noAccess: boolean, user: { name, username } \| null }` | 400 `interaction_expired` |
+| `GET /api/interaction/:uid` | — | `303` to `/log-masuk?uid=:uid` (browser navigation from the provider) | |
+| `GET /api/interaction/:uid/details` | — | `200 { uid, client: { clientId, name }, session: 'none'\|'partial'\|'full', canFinish: boolean, noAccess: boolean, user: { name, username } \| null }` | 400 `interaction_expired` |
 | `POST /api/interaction/:uid/finish` | — | `200 { redirectTo }` (absolute URL back into `/oidc/auth/...`) | 401 `not_authenticated` (no full session), 403 `no_access`, 400 `interaction_expired` |
 | `POST /api/interaction/:uid/abort` | — | `200 { redirectTo }` (app receives `error=access_denied`) | 400 `interaction_expired` |
 
@@ -138,8 +141,13 @@ The provider sends every `/oidc/auth` to `${ORIGIN}/log-masuk?uid=<uid>` (SPA ro
 - `noAccess` = full session but no role in the client → SPA shows **Tiada akses** [screen 2].
 - With no/partial session the SPA shows the sign-in form; after the user reaches `full` it posts `/finish`.
 - `/finish` re-checks everything server-side; it never trusts the provider's own session [trap 5].
-- Logout (`/oidc/session/end`) is handled by the provider; on confirmation it also deletes the directory session
-  (see `docs/DECISIONS.md` D-OIDC-*). The SPA route `/log-keluar` is the logout confirmation screen.
+- `/finish` and `/abort` use `provider.interactionResult()` (not `interactionFinished`) and return the URL as JSON;
+  `/finish` must also check that the interaction's uid equals `:uid` and never finish by uid without the cookie.
+- Logout (`/oidc/session/end`) is handled by the provider: its `logoutSource` renders a small Malay page that
+  auto-submits `logout=yes`; a `provider.use()` post-middleware on route `end_session` (status 200) deletes the
+  directory session. RP-initiated logout does **not** revoke offline grants, so apps revoke their refresh token at
+  `/oidc/token/revocation` before redirecting to end-session (client kit). The SPA route `/log-keluar` is for
+  signing out of the directory itself (calls `POST /api/auth/logout`).
 
 ## 4. `/api/me` — Keselamatan akaun [F11]  (all `requireFull`)
 
@@ -241,7 +249,7 @@ duplicates inside the file and existing usernames are row errors.
 | Method & path | Who | Body | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/admin/apps` | admin area | — | `200 { items: App[] }` (managers: their apps only, no secrets info changes) | |
-| `POST /api/admin/apps` | dir admin | `{ clientId, name, homeUrl, redirectUris: string[], postLogoutRedirectUris: string[], icon?, dev? }` | `201 { app: App, clientSecret }` — active, secret shown **once** | 409 `client_id_taken`, 422 `bad_redirect_uri` |
+| `POST /api/admin/apps` | dir admin | `{ clientId, name, homeUrl, redirectUris: string[], postLogoutRedirectUris: string[], icon?, dev? }` | `201 { app: App, clientSecret }` — active, secret shown **once**, stored as sha256 | 409 `client_id_taken`, 422 `bad_redirect_uri` |
 | `PATCH /api/admin/apps/:id` | dir admin | same fields minus `clientId`, all optional | `200 { app }` | 422 |
 | `POST /api/admin/apps/:id/secret` | dir admin | — | `200 { clientSecret }` — generates/rotates; old secret stops working | |
 | `POST /api/admin/apps/:id/activate` | dir admin | — | `200 { app }` | 409 `app_no_secret` |
@@ -303,7 +311,10 @@ username, or duplicate (two bundle rows mapping to one user, or the username alr
 
 Issuer `config.issuer`. Discovery `/.well-known/openid-configuration`. Endpoints: `/oidc/auth`, `/oidc/token`,
 `/oidc/me` (userinfo), `/oidc/jwks`, `/oidc/session/end`, `/oidc/token/revocation`.
-Code flow + PKCE S256 only; `client_secret_basic` or `client_secret_post`; scopes `openid profile offline_access roles`.
+Code flow + PKCE S256 only; `client_secret_basic` (default) or `client_secret_post`; scopes `openid profile offline_access roles`.
+Client secrets: 32 random bytes base64url, shown once; stored as `sha256` hex in `apps.secret_hash`; the provider's
+`Client.prototype.compareClientSecret` is overridden to compare hashes (D-OIDC-6). Refresh tokens are issued to
+every client allowed `refresh_token` (no `prompt=consent` needed) and are not bound to the provider session.
 
 Claims (id_token and `/oidc/me`), per requesting client only [trap 1]:
 

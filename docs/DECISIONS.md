@@ -93,11 +93,90 @@ browser 14.2.0, otplib 13.6.0, csv-parse 7.0.3, hono 5.0.3, @hono/node-server 2.
 
 ## OIDC (oidc-provider 9.16.1)
 
-- **D-OIDC-6** Client secrets: oidc-provider compares the plaintext `client_secret`, but SPEC §6 forbids storing it.
-  The directory stores a random `secret_salt` + `sha256(secret)`; the plaintext is derived on demand as
-  `base64url(HMAC-SHA256(config.keys.clientSecrets, clientId + ':' + salt))` (`lib/secrets.deriveClientSecret`).
-  Rotating = new salt. A database leak alone reveals no secret; database + `APP_SECRET` does (same as TOTP secrets).
-- (D-OIDC-1…5 and the rest of this section are filled from the M0 oidc-provider report.)
+Verdict (M0): no stop condition. 9.16.1 is ESM-only, runs on Node 26 without warnings (runtime LTS check
+`lib/index.js:7-11`), supports per-client claims, and can be forced through our interaction on every request.
+Proof: `docs/spikes/oidc/{server,run}.mjs` + `output.txt` (openid-client as a fake app through the real dispatcher:
+discovery → PKCE code → token → userinfo → refresh → role removed → revoke → SSO with a live provider session →
+no-role `access_denied` → logout → revocation; `ALL OK`). Paths below are inside `node_modules/oidc-provider`.
+
+- **D-OIDC-1 Routes.** `routes: { authorization: '/oidc/auth', token: '/oidc/token', userinfo: '/oidc/me',
+  jwks: '/oidc/jwks', end_session: '/oidc/session/end', revocation: '/oidc/token/revocation',
+  introspection: '/oidc/token/introspection', registration: '/oidc/reg', pushed_authorization_request: '/oidc/request' }`
+  (`lib/helpers/defaults.js:3164-3179`). Discovery stays at `/.well-known/openid-configuration`
+  (`lib/helpers/initialize_app.js:180-186`). Disable `pushedAuthorizationRequests`, `dPoP`, `devInteractions`
+  (`defaults.js:1873, 1164, 1154`). `responseTypes: ['code']`.
+- **D-OIDC-2 Prompt policy (trap 5).** The default login prompt skips the interaction when the provider session has an
+  account (`interaction_policy/prompts/login.js:23-30`). We clear all login checks and add one that requests login
+  unless this request is the resume right after our result: `policy.get('login').checks.clear();
+  checks.add(new Check('directory_session', '…', (ctx) => !ctx.oidc.result?.login || !ctx.oidc.account))`
+  (`ctx.oidc.result` is set only in `actions/authorization/resume.js:108`). So **every** `/oidc/auth` reaches our
+  interaction, and SSO is decided by our `sessions` row. Side effect: `prompt=none` always → `login_required`.
+- **D-OIDC-3 Interaction URL and cookie (SPEC change).** The `_interaction` cookie is path-scoped to
+  `interactions.url` (`actions/authorization/interactions.js:141-149`). `interactions.url` = `/api/interaction/<uid>`;
+  Hono's `GET /api/interaction/:uid` 303s to `/log-masuk?uid=`; the SPA calls `/details`, `/finish`, `/abort` under that
+  path. Finishing needs the cookie (`interactionDetails` throws `SessionNotFound` without it, `lib/provider.js:442-450`),
+  which blocks "send a victim my uid" code theft. Use `interactionResult(req, res, result,
+  { mergeWithLastSubmission: false })` (returns `returnTo`, `provider.js:225-237`) with `req/res` =
+  `c.env.incoming/outgoing`.
+- **D-OIDC-4 Auto-grant (no consent).** In `/finish`: reuse `details.grantId` if its accountId matches, else
+  `new provider.Grant({ accountId, clientId })`; `addOIDCScope` the requested scopes intersected with
+  `openid profile offline_access roles`; `grantId = await grant.save()`; result
+  `{ login: { accountId: sub, amr, ts: epoch(sessions.created_at), remember: false }, consent: { grantId } }`.
+  No role → result `{ error: 'access_denied', error_description }` is **not** used for the UI path: the SPA shows
+  Tiada akses; `/abort` sends `access_denied` to the app.
+- **D-OIDC-5 findAccount + claims (trap 1).** `findAccount(ctx, sub, token)`; the requesting client is
+  `ctx.oidc.client?.clientId ?? token?.clientId` at every call site (authorization, token `shared/client_auth.js:215`,
+  userinfo `shared/access_token.js:59-64`). It returns `undefined` when the user is missing, disabled, or has no role in
+  that client (via `lib/roles.js`) → `invalid_grant` at token/refresh (`helpers/grant_common.js:29-37`), `invalid_token`
+  at `/oidc/me`. `claims: { openid: ['sub','amr'], profile: ['name','preferred_username'],
+  roles: ['role','roles','legacy_id'] }` (object keys become scopes, `configuration.js:535-547`).
+  **`conformIdTokenClaims: false`** or role claims never reach the id_token (`grant_common.js:171-175`). `amr` comes
+  from the login result into codes/refresh tokens; for `/oidc/me`, `extraTokenClaims` copies it into the access token.
+- **D-OIDC-6 Client secrets.** The provider compares plaintext (`models/client.js:540-542`). The adapter's `Client`
+  `find` returns `client_secret: secret_hash` and we override
+  `provider.Client.prototype.compareClientSecret = (actual) => timingSafeEqual(sha256(actual), this.clientSecret)`.
+  Safe because HS256 / `client_secret_jwt` are disabled (`configuration.js:640, 665-669`); lock it with a test.
+  `clientAuthMethods: ['client_secret_basic','client_secret_post']`; the provider enforces the **registered** method
+  (`shared/client_auth.js:226-228`); clients default to `client_secret_basic`, so the client kit passes
+  `ClientSecretBasic(secret)` explicitly (openid-client defaults to post).
+- **D-OIDC-7 Clients from the DB.** Model `Client` is read through `adapter.find(client_id)` (not the static
+  `clients` array, consumed once, `provider.js:164-165`): inactive app or `is_directory` → `undefined` →
+  `invalid_client`. Built clients are LRU-cached by a hash of their properties (`client.js:569-611`), so admin edits
+  apply on the next request. Metadata: `redirect_uris`, `post_logout_redirect_uris`, `grant_types:
+  ['authorization_code','refresh_token']`, `response_types: ['code']`, `token_endpoint_auth_method`,
+  `id_token_signed_response_alg: 'RS256'`. **v9 accepts `http://` redirect URIs for web clients**
+  (`helpers/client_schema.js:651-666`) and matching is exact string, so trap 12 is enforced in the admin API.
+- **D-OIDC-8 Tokens.** `pkce: { required: () => true }` (only S256 exists in v9: `sender_constraints.js:20-35`,
+  `discovery.js:15`). `offline_access` is stripped without `prompt=consent` (`authorization/scopes.js:33-41`), so
+  `issueRefreshToken: (ctx, client) => client.grantTypeAllowed('refresh_token')` and `expiresWithSession: () => false`.
+  `rotateRefreshToken: true`. `ttl: { AuthorizationCode: 60, IdToken: 600, AccessToken: 600, RefreshToken: 1209600,
+  Grant: 31536000, Session: 1209600, Interaction: 3600 }`. Rotation gives the 14-day idle window
+  (`grants/refresh_token.js:132-171`); Grant ttl is an absolute cap (365 days). Reusing a consumed refresh token revokes
+  the grant (`refresh_token.js:101-107`). `features.revocation: { enabled: true, allowedPolicy: (ctx, client, token)
+  => token.clientId === client.clientId }`. `clientBasedCORS: () => false` (apps call server-side).
+- **D-OIDC-9 Mounting + proxy (traps 4, 15).** `provider.callback()` is Koa's `(req, res)` handler. The provider reads
+  the raw stream (`shared/selective_body.js:55-64`) so Hono must never touch `/oidc/*`. `provider.proxy = true`
+  trusts X-Forwarded-Host/Proto/For (Koa `request.js`); every printed URL comes from `ctx.href`
+  (`helpers/oidc_context.js:76-84`), so `server.js` **overwrites** `x-forwarded-host` and `x-forwarded-proto` from
+  `ISSUER` (spike: 0 `http://` with https, 6 without).
+- **D-OIDC-10 Logout.** `features.rpInitiatedLogout: { enabled: true, logoutSource, postLogoutSuccessSource }`.
+  `logoutSource` is our Malay page auto-submitting `logout=yes` (served by the provider, not Hono: give it its own
+  CSP with a nonce or a `<noscript>` button). A `provider.use()` post-middleware keyed on route `end_session`
+  (status 200 — not `end_session_confirm`, which the account-switch path also uses, `resume.js:49-71`) deletes the
+  directory session. Offline grants survive RP-initiated logout (`persistsLogout`,
+  `helpers/process_response_types.js:52-57`): the client kit revokes its refresh token first.
+- **D-OIDC-11 Adapter.** `upsert(id, payload, expiresIn)`, `find`, `findByUid` (Session), `findByUserCode`
+  (DeviceCode, unused), `consume` (later `find` returns `consumed: <epoch s>`), `destroy`, `revokeByGrantId` (per model:
+  `DELETE … WHERE model=? AND grant_id=?`). Index fields: `grantId` (AccessToken, AuthorizationCode, RefreshToken,
+  Interaction), `uid` (Session), `accountId` (Grant, Session, tokens) → `oidc_store.account_id` (added).
+- **D-OIDC-12 Revoke a user (F20).** Grant ids from `oidc_store WHERE model='Grant' AND account_id=sub`;
+  `revokeByGrantId` on AccessToken/RefreshToken/AuthorizationCode + destroy the Grant; delete the user's provider
+  Session rows and directory `sessions`. Next refresh → `invalid_grant` (spike). `findAccount` returning undefined for
+  disabled users is the second layer.
+- **D-OIDC-13 Keys.** `jwks: { keys: [private RS256 JWK] }` generated on first boot, stored in `signing_keys.jwk_enc`
+  (AES-GCM, `config.keys.signingKeys`); `cookies.keys = config.keys.oidcCookies`. Rotation (N4) = rebuild the
+  Provider with the new key first and retired keys after.
+- **D-OIDC-14 Errors.** `renderError` renders a small Malay page (provider HTML, not Hono).
 
 ## Vectors
 

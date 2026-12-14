@@ -5,7 +5,7 @@
 //   groups            → teacher_groups
 //   app_roles.key     → app_roles.role_key
 //   app_roles.rank    → app_roles.role_rank
-// Additions to SPEC §2.1 (D-DB-2): users.passkey_nudge_at, apps.dev, apps.secret_salt, apps.is_directory,
+// Additions to SPEC §2.1 (D-DB-2): users.passkey_nudge_at, apps.dev, apps.is_directory, oidc_store.account_id,
 // import_codes table, import_leftovers.payload_enc.
 import { join } from 'node:path'
 import { createDb } from './lib/db-adapter.js'
@@ -95,7 +95,6 @@ CREATE TABLE IF NOT EXISTS apps (
   redirect_uris TEXT NOT NULL DEFAULT '[]',
   post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]',
   secret_hash TEXT,
-  secret_salt TEXT,
   icon TEXT,
   dev INTEGER NOT NULL DEFAULT 0,
   is_directory INTEGER NOT NULL DEFAULT 0,
@@ -151,6 +150,7 @@ CREATE TABLE IF NOT EXISTS oidc_store (
   id TEXT NOT NULL,
   payload TEXT NOT NULL,
   grant_id TEXT,
+  account_id TEXT,
   uid TEXT,
   user_code TEXT,
   expires_at TEXT,
@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS oidc_store (
   PRIMARY KEY (model, id)
 );
 CREATE INDEX IF NOT EXISTS idx_oidc_grant ON oidc_store(grant_id);
+CREATE INDEX IF NOT EXISTS idx_oidc_account ON oidc_store(model, account_id);
 CREATE INDEX IF NOT EXISTS idx_oidc_uid ON oidc_store(model, uid);
 CREATE INDEX IF NOT EXISTS idx_oidc_user_code ON oidc_store(model, user_code);
 CREATE INDEX IF NOT EXISTS idx_oidc_expires ON oidc_store(expires_at);
@@ -294,7 +295,6 @@ CREATE TABLE IF NOT EXISTS apps (
   redirect_uris TEXT NOT NULL,
   post_logout_redirect_uris TEXT NOT NULL,
   secret_hash VARCHAR(128),
-  secret_salt VARCHAR(64),
   icon VARCHAR(64),
   dev TINYINT(1) NOT NULL DEFAULT 0,
   is_directory TINYINT(1) NOT NULL DEFAULT 0,
@@ -360,12 +360,14 @@ CREATE TABLE IF NOT EXISTS oidc_store (
   id VARCHAR(191) NOT NULL,
   payload MEDIUMTEXT NOT NULL,
   grant_id VARCHAR(191),
+  account_id VARCHAR(40),
   uid VARCHAR(191),
   user_code VARCHAR(191),
   expires_at VARCHAR(30),
   consumed_at VARCHAR(30),
   PRIMARY KEY (model, id),
   INDEX idx_oidc_grant (grant_id),
+  INDEX idx_oidc_account (model, account_id),
   INDEX idx_oidc_uid (model, uid),
   INDEX idx_oidc_user_code (model, user_code),
   INDEX idx_oidc_expires (expires_at)

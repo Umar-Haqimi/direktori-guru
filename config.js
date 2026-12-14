@@ -75,7 +75,6 @@ function load() {
       signingKeys: derive('direktori-signing-keys-v1'), // AES-256-GCM for signing_keys.jwk_enc
       backupCodes: derive('direktori-backup-v1'), // HMAC-SHA256 for backup_codes.code_hash
       oidcCookies: [derive('direktori-oidc-cookies-v1').toString('base64url')], // oidc-provider cookies.keys
-      clientSecrets: derive('direktori-client-secret-v1'), // HMAC key for deriving client secrets (D-OIDC-6)
       leftovers: derive('direktori-leftover-v1'), // AES-256-GCM for import_leftovers.payload_enc
     }),
   })

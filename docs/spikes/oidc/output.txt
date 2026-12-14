@@ -1,0 +1,76 @@
+discovery http:// count with XFP=https: 0 | without XFP: 6
+endpoints: https://auth.example.test/oidc/auth https://auth.example.test/oidc/token https://auth.example.test/oidc/me https://auth.example.test/oidc/jwks https://auth.example.test/oidc/session/end https://auth.example.test/oidc/token/revocation
+auth methods: [ 'client_secret_basic', 'client_secret_post' ] | pkce: [ 'S256' ] | id_token algs: [ 'RS256' ] | scopes: [ 'openid', 'offline_access', 'profile', 'roles' ] | claims: [
+  'sub',
+  'amr',
+  'name',
+  'preferred_username',
+  'role',
+  'roles',
+  'legacy_id',
+  'sid',
+  'auth_time',
+  'iss'
+]
+no PKCE -> Authorization Server policy requires PKCE to be used for this request
+login #1:
+   303 /oidc/auth
+   303 /api/interaction/YBzppYKfsDzp8k59fIZi2whqabJ5IZVjDNDNk4YiReP
+   200 /log-masuk
+   303 /oidc/auth/YBzppYKfsDzp8k59fIZi2whqabJ5IZVjDNDNk4YiReP
+id_token claims: {
+  sub: 'u_7Hq2',
+  amr: [ 'pwd', 'otp' ],
+  name: 'Ahmad Zaki',
+  preferred_username: 'ahmad.zaki',
+  role: 'pkhem',
+  roles: [ 'pkhem', 'guru' ],
+  legacy_id: 42,
+  nonce: '3kuNvnjkTOHNk8Rrq8hptlKt50CkVlVY4bPVE8DsOJU',
+  aud: 'kawalan-kelas',
+  exp: 1797245808,
+  iat: 1797245208,
+  iss: 'https://auth.example.test'
+} | exp-iat = 600 | expires_in = 600
+/oidc/me: {
+  sub: 'u_7Hq2',
+  amr: [ 'pwd', 'otp' ],
+  name: 'Ahmad Zaki',
+  preferred_username: 'ahmad.zaki',
+  role: 'pkhem',
+  roles: [ 'pkhem', 'guru' ],
+  legacy_id: 42
+}
+refresh ok, rotated: true | refreshed id_token role: pkhem
+role removed -> invalid_grant | grant request is invalid
+role restored -> refresh ok
+revoked grants: 1
+after revokeAllForUser -> invalid_grant | grant request is invalid
+login #2 (provider _session cookie present: true ):
+   303 /oidc/auth
+   303 /api/interaction/hNIPaRJykVYTIQcl9tFKlHZhyrPer5L0pRcTAGRkTgL
+   200 /log-masuk
+   303 /oidc/auth/hNIPaRJykVYTIQcl9tFKlHZhyrPer5L0pRcTAGRkTgL
+interactions finished by our route: 2
+   303 /oidc/auth
+   303 /api/interaction/q7Mnz9tUMciTGgfQ77U7VV_TFhEqZKYGTxC8PDuIrRw
+   200 /log-masuk
+   303 /oidc/auth/q7Mnz9tUMciTGgfQ77U7VV_TFhEqZKYGTxC8PDuIrRw
+no role -> {
+  error: 'access_denied',
+  error_description: 'Anda tiada akses ke aplikasi ini',
+  state: 's',
+  iss: 'https://auth.example.test'
+}
+logout confirm -> 303 https://kelas.example.test/ | directory sessions ended: 1 | dg_session left in jar: false
+refresh after logout still ok (persistsLogout) -> app must revoke its RT on logout
+after /oidc/token/revocation -> invalid_grant | grant request is invalid
+adapter upserts: {
+  Interaction: { expiresIn: 3600, grantId: false, uid: false, accountId: false },
+  Grant: { expiresIn: 31536000, grantId: false, uid: false, accountId: true },
+  AuthorizationCode: { expiresIn: 60, grantId: true, uid: false, accountId: true },
+  Session: { expiresIn: 1209600, grantId: false, uid: true, accountId: true },
+  AccessToken: { expiresIn: 600, grantId: true, uid: false, accountId: true },
+  RefreshToken: { expiresIn: 1209600, grantId: true, uid: false, accountId: true }
+}
+ALL OK

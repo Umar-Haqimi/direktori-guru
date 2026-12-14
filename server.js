@@ -18,11 +18,16 @@ export async function createServer() {
   const provider = await createProvider()
   const hono = getRequestListener(app.fetch)
   const oidc = provider?.callback()
+  const issuerUrl = new URL(config.issuer)
   const server = createHttpServer((req, res) => {
     if (isOidcPath(req.url)) {
       // No clickjacking of provider pages either (SPEC §6).
       res.setHeader('X-Frame-Options', 'DENY')
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'")
+      // Every URL the provider prints is built from the request (ctx.href), so pin host and scheme to ISSUER:
+      // behind Cloudflare → Traefik Node sees http (trap 15). provider.proxy must be true (D-OIDC-9).
+      req.headers['x-forwarded-host'] = issuerUrl.host
+      req.headers['x-forwarded-proto'] = issuerUrl.protocol.replace(':', '')
       if (!oidc) {
         res.writeHead(503, { 'Content-Type': 'application/json' })
         return res.end(JSON.stringify({ detail: 'OIDC belum tersedia.' }))
