@@ -57,4 +57,5 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 
 | id | status |
 |---|---|
-| T1–T16 | pending |
+| T1, T2, T3, T4, T5, T6, T7 | running (W1) |
+| T8–T16 | pending |
