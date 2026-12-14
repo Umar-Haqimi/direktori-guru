@@ -1,6 +1,6 @@
 # Import bundle format — `direktori-import/1`
 
-**Frozen contract.** Produced by `client-kit/scripts/export-for-directory.js` (run inside an app's container),
+**Frozen contract.** Produced by `client-kit/scripts/export-kawalan-kelas.js` / `client-kit/scripts/export-laporan.js` (one per app, D-IMP-1; run inside that app's container),
 consumed by `lib/bundle.js` + `routes/admin/imports.js` in the directory. SPEC §2.1 "Import bundle format", traps 2, 8, 9.
 
 ## 1. Import code
@@ -66,10 +66,10 @@ base64url is RFC 4648 §5 without padding. The file is UTF-8 JSON, conventionall
 
 ## 4. Directory-side checks (in order)
 
-1. File parses as `{ v: 1, salt, iv, tag, data }` with base64url strings of the right lengths → else `bundle_corrupt`.
-2. Import code exists for that app, unexpired, unused → else `import_code_invalid` (rate limited 10/IP/hour).
+1. Import code exists for that app, unexpired, unused → else `import_code_invalid` (failed attempts rate limited 10/IP/hour). Checked first so nothing untrusted is parsed without a valid code (D-IMP-1).
+2. File parses as `{ v: 1, salt, iv, tag, data }` with base64url strings of the right lengths → else `bundle_corrupt`.
 3. GCM decrypt succeeds → else `bundle_corrupt` (wrong code or tampered file look the same).
-4. Plaintext validates against the Zod schema in `lib/bundle.js` → else `bundle_corrupt`.
+4. Plaintext validates against the Zod schema in `lib/bundle.js`, then the directory's own row checks → else `bundle_corrupt`: every `password_hash` passes `parsePhc` with bounded argon2 parameters (m ≤ 131072 KiB, t ≤ 10, p ≤ 8) and ≤ 255 chars; every `password_changed_at` is a valid date not later than now + 5 min (stored normalised as ISO); `name` non-empty; field lengths within the MySQL columns; `legacy_id` ≤ 2^31−1; `totp_last_step` ≤ the current step; at most 5000 users.
 5. `plaintext.app` equals the chosen app's client_id → else `bundle_wrong_app`.
 6. `sha256(file text)` not already in `imports` for that app → else `bundle_already_imported`.
 7. TOTP secrets are re-encrypted with `config.keys.totp` **immediately** (trap 9); nothing from the bundle is logged.
