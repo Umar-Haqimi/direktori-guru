@@ -40,7 +40,9 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T13 | Import backend + export script | F18, traps 2, 8, 9 | T10 T11 | `routes/admin/imports.js`, `queries/imports.js`, `client-kit/scripts/**`, `tests/import/**` | **opus** | fixture counts new/linked/merged/leftover; re-import refused; both apps' TOTP formats decrypt |
 | T14 | Client kit (`directory-client.js`) | §5.4, traps 6, 7, 13 | T10 | `client-kit/lib/**`, `client-kit/README.md`, `tests/client-kit/**` | sonnet | in-process directory: start→callback→recheck ok/signed_out/unreachable |
 | T15 | Migration guides + cutover runbook | F22, §5.4 | T13 T14 | `docs/CLIENT_GUIDE.md`, `docs/MIGRATE-KAWALAN.md`, `docs/MIGRATE-LAPORAN.md`, `docs/CUTOVER.md` | sonnet | real file names in both apps |
-| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `middleware/limits.js` (follow-up only, see PROGRESS W2), `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
+| T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
+
+| T17 | Review follow-ups (non-blocking items from W2–W3 reviews) | §6, D-OIDC-15 | T8–T12 | `middleware/limits.js`, `routes/me.js`, `routes/admin/apps.js`, `queries/oidc.js`, `frontend/src/pages/auth/**`, `frontend/src/api/auth.js`, `tests/me/**`, `tests/admin/apps/**`, `tests/auth/**`, `tests/oidc/**` | sonnet | listed items each tested |
 
 ## Waves
 
@@ -49,7 +51,7 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | W1 | T1, T2, T3, T4, T5, T6, T7 | 7 |
 | W2 | T8 | 1 |
 | W3 | T9, T10, T11, T12 | 4 |
-| W4 | T13, T14 | 2 |
+| W4 | T13, T14, T17 | 3 |
 | W5 | T15, T16 | 2 |
 | — | acceptance verifier (opus) | |
 
