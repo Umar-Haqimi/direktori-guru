@@ -2,6 +2,7 @@
 // Authorisation and the matching rules live in routes/admin/imports.js; nothing here decides who may do what.
 import { TEMP_PASSWORD_DAYS } from '../config.js'
 import { now } from '../db.js'
+import { getUserRoleRows } from './roles.js'
 import { newSub, newUserHandle } from '../lib/secrets.js'
 
 const tempExpiry = () => new Date(Date.now() + TEMP_PASSWORD_DAYS * 24 * 60 * 60 * 1000).toISOString()
@@ -79,13 +80,14 @@ export const findLinkByLegacy = (q, appId, legacyId) =>
 export const findLinkOfUser = (q, userId, appId) =>
   q.get('SELECT user_id, legacy_user_id FROM user_app_links WHERE user_id = ? AND app_id = ?', [userId, appId])
 
-/** Does the user directly hold any role of the directory app itself (pentadbir, pemilik, ...)? */
-export const holdsDirectoryRole = async (q, userId) =>
-  !!(await q.get(
-    `SELECT 1 AS x FROM user_roles ur JOIN app_roles ar ON ar.id = ur.app_role_id JOIN apps a ON a.id = ar.app_id
-      WHERE ur.user_id = ? AND a.client_id = 'direktori'`,
-    [userId],
-  ))
+/**
+ * Does the user hold, directly or through a group, any role of the directory app itself or any protected role?
+ * (D-IMP-1: such accounts' credentials are never changed by an import.)
+ */
+export async function holdsShieldedRole(q, userId) {
+  const rows = await getUserRoleRows(q, userId)
+  return rows.some((r) => r.clientId === 'direktori' || r.protected)
+}
 
 /**
  * The app whose credentials an import account currently carries: the newest audit row that created the account or
@@ -153,12 +155,12 @@ export async function insertImportedUser(tx, u) {
 export const setCredentials = (tx, id, c) =>
   tx.run(
     `UPDATE users SET password_hash = ?, password_changed_at = ?, must_change_password = ?, temp_password_expires_at = ?
-      WHERE id = ?`,
+      WHERE id = ? AND origin = 'import'`,
     [c.passwordHash, c.passwordChangedAt, c.mustChangePassword ? 1 : 0, c.mustChangePassword ? tempExpiry() : null, id],
   )
 
 export const setTotp = (tx, id, secretEnc, lastStep) =>
-  tx.run('UPDATE users SET totp_secret_enc = ?, totp_enabled = 1, totp_last_step = ? WHERE id = ?', [secretEnc, lastStep, id])
+  tx.run('UPDATE users SET totp_secret_enc = ?, totp_enabled = 1, totp_last_step = ? WHERE id = ? AND origin = \'import\'', [secretEnc, lastStep, id])
 
 // ---------------------------------------------------------------- leftovers
 

@@ -70,23 +70,27 @@ const MAX_TOTP_B32 = 128
  * bundle_corrupt. Normalises password_changed_at to ISO. Nothing from the rows is echoed in the error.
  */
 function validateRows(data) {
+  if (data.users.length > MAX_USERS) fail(400, 'bundle_corrupt')
+  for (const u of data.users) validateRow(u)
+}
+
+/** One row's checks; throws bundle_corrupt. Normalises password_changed_at to ISO. */
+function validateRow(u) {
   const bad = () => fail(400, 'bundle_corrupt')
-  if (data.users.length > MAX_USERS) bad()
   const nowMs = Date.now()
   const maxStep = Math.floor(nowMs / 30000) + 1 // current step, +1 for the ±1 step verification window
-  for (const u of data.users) {
-    if (u.legacy_id > MAX_INT32) bad()
-    if (!u.name.trim() || u.name.length > 255 || !u.username.trim() || u.username.length > 255 || u.role.length > 32) bad()
-    const phc = parsePhc(u.password_hash)
-    if (u.password_hash.length > 255 || !phc || phc.memory > 131072 || phc.passes > 10 || phc.parallelism > 8) bad()
-    const t = Date.parse(u.password_changed_at)
-    if (Number.isNaN(t) || t > nowMs + 5 * 60 * 1000) bad()
-    u.password_changed_at = new Date(t).toISOString()
-    if (u.totp_secret != null) {
-      if (u.totp_secret.length < 16 || u.totp_secret.length > MAX_TOTP_B32 || encrypt(u.totp_secret, config.keys.totp).length > 255) bad()
-      if (u.totp_last_step != null && (u.totp_last_step < 0 || u.totp_last_step > maxStep)) bad()
-    } else if (u.totp_last_step != null && (u.totp_last_step < 0 || u.totp_last_step > maxStep)) bad()
+  if (typeof u.password_hash !== 'string' || typeof u.password_changed_at !== 'string') bad()
+  if (u.legacy_id > MAX_INT32) bad()
+  if (!u.name.trim() || u.name.length > 255 || !u.username.trim() || u.username.length > 255 || u.role.length > 32) bad()
+  const phc = parsePhc(u.password_hash)
+  if (u.password_hash.length > 255 || !phc || phc.memory > 131072 || phc.passes > 10 || phc.parallelism > 8) bad()
+  const t = Date.parse(u.password_changed_at)
+  if (Number.isNaN(t) || t > nowMs + 5 * 60 * 1000) bad()
+  u.password_changed_at = new Date(t).toISOString()
+  if (u.totp_secret != null) {
+    if (typeof u.totp_secret !== 'string' || u.totp_secret.length < 16 || u.totp_secret.length > MAX_TOTP_B32 || encrypt(u.totp_secret, config.keys.totp).length > 255) bad()
   }
+  if (u.totp_last_step != null && (!Number.isInteger(u.totp_last_step) || u.totp_last_step < 0 || u.totp_last_step > maxStep)) bad()
 }
 
 /**
@@ -121,7 +125,7 @@ async function openBundle(c, { clientId, code, bundle }) {
 }
 
 /** Does an import/leftover link have to leave this account's credentials alone? Directory roles and protected roles (D-IMP-1). */
-const isShielded = async (q, userId) => (await Q.holdsDirectoryRole(q, userId)) || (await A.holdsProtectedRole(q, userId))
+const isShielded = (q, userId) => Q.holdsShieldedRole(q, userId)
 
 /** Only accounts that an import created can be merged; directory-created accounts are only ever linked. */
 const canMerge = async (q, existing, others) => existing.origin === 'import' && others.length > 0 && !(await isShielded(q, existing.id))
@@ -161,15 +165,17 @@ async function decideMerge(q, existing, otherLinks, u, app) {
 async function applyMerge(tx, existing, u, d, { app, actor, ip }) {
   const replaced = []
   if (d.setPassword) {
-    await Q.setCredentials(tx, existing.id, {
+    const wrote = await Q.setCredentials(tx, existing.id, {
       passwordHash: u.password_hash,
       passwordChangedAt: u.password_changed_at,
       mustChangePassword: u.must_change_password,
     })
+    if (wrote.changes !== 1) throw new Error('import credential write refused')
     replaced.push('password')
   }
   if (d.totp === 'adopt') {
-    await Q.setTotp(tx, existing.id, encrypt(u.totp_secret, config.keys.totp), u.totp_last_step)
+    const wroteTotp = await Q.setTotp(tx, existing.id, encrypt(u.totp_secret, config.keys.totp), u.totp_last_step)
+    if (wroteTotp.changes !== 1) throw new Error('import credential write refused')
     replaced.push('totp')
   }
   if (replaced.length) {
@@ -420,7 +426,6 @@ async function claimOpenLeftover(tx, id, actor) {
   return Q.getLeftoverRaw(tx, id)
 }
 
-const readPayload = (raw) => JSON.parse(decrypt(raw.payload_enc, config.keys.leftovers))
 const appOfLeftover = (raw) => ({ id: raw.app_id, client_id: raw.client_id, name: raw.app_name })
 const asItem = (raw, payload) => ({
   legacy_id: Number(raw.legacy_user_id),
@@ -429,6 +434,18 @@ const asItem = (raw, payload) => ({
   role: raw.legacy_role,
   ...payload,
 })
+/** The stored payload as an item, re-validated like a bundle row (defence in depth); bundle_corrupt when it fails. */
+function leftoverItem(raw) {
+  let item
+  try {
+    item = asItem(raw, JSON.parse(decrypt(raw.payload_enc, config.keys.leftovers)))
+  } catch {
+    fail(400, 'bundle_corrupt')
+  }
+  if (!item || typeof item !== 'object') fail(400, 'bundle_corrupt')
+  validateRow(item)
+  return item
+}
 const ALREADY_LINKED = 'Pengguna atau rekod lama ini sudah dipautkan dalam aplikasi ini.'
 
 const LinkBody = z.object({ userId: z.coerce.number().int().positive() })
@@ -449,7 +466,7 @@ router.post('/import-leftovers/:id/link', validate('json', LinkBody), async (c) 
       if ((await Q.findLinkOfUser(tx, target.id, app.id)) || (await Q.findLinkByLegacy(tx, app.id, raw.legacy_user_id))) {
         fail(409, 'username_taken', ALREADY_LINKED)
       }
-      const item = asItem(raw, readPayload(raw))
+      const item = leftoverItem(raw)
       const others = await Q.listOtherLinks(tx, target.id, app.id)
       if (await canMerge(tx, target, others)) {
         await applyMerge(tx, target, item, await decideMerge(tx, target, others, item, app), { app, actor, ip })
@@ -487,7 +504,7 @@ router.post('/import-leftovers/:id/create', validate('json', CreateBody), async 
       if (!USERNAME_RE.test(username)) fail(422, 'invalid_username')
       if (await A.usernameTaken(tx, username)) fail(409, 'username_taken')
       if (await Q.findLinkByLegacy(tx, app.id, raw.legacy_user_id)) fail(409, 'username_taken', ALREADY_LINKED)
-      const item = asItem(raw, readPayload(raw))
+      const item = leftoverItem(raw)
       // keeps the imported hash and TOTP (re-encrypted with the directory key), like a first-time import
       const userId = await Q.insertImportedUser(tx, importedUser(item, username, item.totp_secret ? encrypt(item.totp_secret, config.keys.totp) : null))
       await auditCreated(tx, { actor, app, userId, ip })

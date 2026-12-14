@@ -3,8 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { KK_VEC, LAP_VEC, adminSession, config, db, encryptBundle, fixtureDb, get, kk, mkUser, newCode, ownerSession, post, sessionFor, tmpPath, userByName } from './helpers.js'
-import { decrypt } from '../../lib/secrets.js'
+import { api, KK_VEC, LAP_VEC, adminSession, config, db, encryptBundle, fixtureDb, get, kk, mkUser, newCode, ownerSession, post, sessionFor, tmpPath, userByName } from './helpers.js'
+import { decrypt, encrypt } from '../../lib/secrets.js'
 import { TEMP_PASSWORD_DAYS } from '../../config.js'
 import { createSession } from '../../queries/sessions.js'
 import { findAppRole, setDirectRole } from '../../queries/roles.js'
@@ -213,4 +213,49 @@ test('export scripts: default out under /tmp, mode 0600, never overwrite', async
   const fresh = tmpPath('fresh.bundle')
   await kk.main(['--code', 'A'.repeat(43), '--out', fresh], env, () => {})
   assert.equal(statSync(fresh).mode & 0o777, 0o600)
+})
+
+async function groupAdmin(username) {
+  await imp(admin.token, 'kawalan-kelas', [U({ legacy_id: 1201 + username.length, username, name: 'Group Admin' })])
+  const x = await userByName(username)
+  const role = await findAppRole(db, 'direktori', 'pentadbir')
+  const g = await api('POST', '/api/admin/groups', { cookie: admin.token, body: { name: `Pentadbir ${username}` } })
+  const gid = g.body.group?.id ?? g.body.id
+  assert.equal((await api('PUT', `/api/admin/groups/${gid}/roles`, { cookie: admin.token, body: { appRoleIds: [role.id] } })).status, 200)
+  assert.equal((await api('POST', `/api/admin/groups/${gid}/members`, { cookie: admin.token, body: { userIds: [x.id] } })).status, 200)
+  return x
+}
+
+test('D-IMP-1: a directory role held through a GROUP shields the account on confirm', async () => {
+  const x = await groupAdmin('grp.admin')
+  const before = await byId(x.id)
+  const r = await imp(admin.token, 'laporan', [U({ legacy_id: 1201 + 'grp.admin'.length, username: 'grp.admin', name: 'Group Admin', password_hash: LAP_VEC.phc, password_changed_at: NEWER, totp_secret: B32, totp_last_step: 1 })])
+  assert.deepEqual([r.body.summary.linked, r.body.summary.merged], [1, 0], JSON.stringify(r.body))
+  const after = await byId(x.id)
+  assert.deepEqual([after.password_hash, after.totp_secret_enc, after.totp_enabled], [before.password_hash, before.totp_secret_enc, before.totp_enabled])
+})
+
+test('D-IMP-1: a directory role held through a GROUP shields the account on leftover link', async () => {
+  const x = await groupAdmin('grp.admin2')
+  const before = await byId(x.id)
+  await mkUser({ username: 'zz.nobody', name: 'Zz Nobody' })
+  await imp(admin.token, 'laporan', [U({ legacy_id: 5551, username: 'zz.nobody', name: 'Nama Lain Sekali', password_hash: LAP_VEC.phc, password_changed_at: NEWER, totp_secret: B32, totp_last_step: 1 })])
+  const left = (await get('import-leftovers?status=open', admin.token)).body.items.find((l) => l.legacyUserId === 5551)
+  const owner = await ownerSession()
+  const r = await post(`import-leftovers/${left.id}/link`, owner.token, { userId: x.id })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const after = await byId(x.id)
+  assert.deepEqual([after.password_hash, after.totp_secret_enc, after.totp_enabled], [before.password_hash, before.totp_secret_enc, before.totp_enabled])
+})
+
+test('hostile leftover payload is re-validated: create is 400 bundle_corrupt and the leftover stays open', async () => {
+  await imp(admin.token, 'laporan', [U({ legacy_id: 5561, username: 'Nama Salah!', name: 'Hostile', role: 'normal' })])
+  const left = (await get('import-leftovers?status=open', admin.token)).body.items.find((l) => l.legacyUserId === 5561)
+  const payload = { password_hash: EVIL, password_changed_at: 'garbage', must_change_password: false, totp_secret: null, totp_last_step: null, disabled: false }
+  await db.run('UPDATE import_leftovers SET payload_enc = ? WHERE id = ?', [encrypt(JSON.stringify(payload), config.keys.leftovers), left.id])
+  const r = await post(`import-leftovers/${left.id}/create`, admin.token, { username: 'hostile.x' })
+  assert.deepEqual([r.status, r.body.code], [400, 'bundle_corrupt'])
+  const raw = await db.get('SELECT resolved_at FROM import_leftovers WHERE id = ?', [left.id])
+  assert.equal(raw.resolved_at, null)
+  assert.ok(!(await userByName('hostile.x')))
 })
