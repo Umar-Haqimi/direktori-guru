@@ -57,6 +57,9 @@ SPEC references in brackets.
 | `client_id_taken` | 409 | ID klien ini sudah digunakan. |
 | `bad_redirect_uri` | 422 | URI ubah hala mesti https:// yang tepat (atau http://localhost untuk aplikasi pembangunan). |
 | `app_no_secret` | 409 | Jana rahsia klien dahulu sebelum mengaktifkan aplikasi ini. |
+| `directory_app_readonly` | 403 | Aplikasi Direktori Guru tidak boleh diubah di sini. |
+| `role_key_taken` | 409 | Kunci peranan ini sudah digunakan dalam aplikasi ini. |
+| `role_in_use` | 409 | Peranan ini masih dipegang oleh pengguna atau kumpulan. Tarik balik dahulu. |
 | `import_code_invalid` | 400 | Kod import tidak sah, sudah digunakan atau tamat tempoh. |
 | `bundle_wrong_app` | 400 | Fail ini untuk aplikasi lain. |
 | `bundle_corrupt` | 400 | Fail import rosak atau kod import salah. |
@@ -256,7 +259,9 @@ duplicates inside the file and existing usernames are row errors.
 | `POST /api/admin/apps/:id/deactivate` | dir admin | — | `200 { app }` — revokes the app's grants | |
 | `POST /api/admin/apps/:id/roles` | dir admin | `{ key, label, rank, requires2fa, managesApp }` | `201 { role: AppRole }` | 409, 422 |
 | `PATCH /api/admin/apps/:id/roles/:roleId` | dir admin | `{ label?, rank?, requires2fa?, managesApp? }` | `200 { role }` | |
-| `DELETE /api/admin/apps/:id/roles/:roleId` | dir admin | — | `200 { ok }` | 409 if protected or held by anyone |
+| `DELETE /api/admin/apps/:id/roles/:roleId` | dir admin | — | `200 { ok }` | 409 `protected_role` / `role_in_use` (held by a user or mapped by a group) |
+
+On the `direktori` app every mutation above returns 403 `directory_app_readonly`. Role create: 409 `role_key_taken`; key `^[a-z0-9_-]{2,40}$`, rank integer 0–100. PATCH/DELETE of a protected role: 409 `protected_role` (status overridden; elsewhere `protected_role` is 403).
 
 ```
 App     = { id, clientId, name, homeUrl, redirectUris, postLogoutRedirectUris, icon, dev, active,

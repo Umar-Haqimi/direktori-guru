@@ -193,3 +193,9 @@ Check-and-reserve of a login attempt is one synchronous step (no `await` between
 
 ### D-AUD-1 — Passkey sign-in audit rows (W2, from T8 review)
 A successful passkey sign-in writes `login.passkey` (method) AND `login.success` (reached `full`). Counting sign-ins = count `login.success` only.
+
+### D-API-2 — App admin error codes (W3, from T12)
+Added to ERRORS/API.md: `directory_app_readonly` 403, `role_key_taken` 409, `role_in_use` 409. Editing/deleting a protected app role returns `protected_role` with status 409 (API.md §6.3 said 409 for delete). Role key `^[a-z0-9_-]{2,40}$`, rank 0–100. A new app is created active with its secret. GET /api/admin/apps is admin-area (managers see their managed apps); all app mutations are dir-admin only. PATCH validates the merged app (turning `dev` off with localhost URIs left → 422).
+
+### D-OPS-1 — Owner scripts (W3, from T12)
+`create-owner --username --name [--staff-no]` refuses if any `direktori:pemilik` exists. `reset-owner [--username]` (required when several owners) sets a 7-day temp password with must-change, clears TOTP, backup codes and passkeys, ends sessions, calls revokeUser, audits `owner.reset`, and re-enables the owner if disabled (break-glass must restore access). Both export `main(args, {db, out})`.
