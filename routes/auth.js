@@ -11,7 +11,7 @@ import { newSecret, otpauthUri, qrDataUrl, verifyCode } from '../lib/totp.js'
 import { validate } from '../lib/validate.js'
 import { challengeFromResponse, webauthn } from '../lib/webauthn.js'
 import { clearSessionCookie, clientIp, requireStage, setSessionCookie } from '../middleware/auth.js'
-import { acquireIp, loginIpLimiter, loginUserLimiter, passkeyOptionsLimiter, withUserLock } from '../middleware/limits.js'
+import { acquireIp, loginIpLimiter, recordIpFailure, loginUserLimiter, passkeyOptionsLimiter, withUserLock } from '../middleware/limits.js'
 import { writeAudit } from '../queries/audit.js'
 import {
   consumeBackupCode,
@@ -67,7 +67,7 @@ async function recordFailure(c, { username, ip, user = null, buckets = ['user', 
   const wasUser = loginUserLimiter.check(username).limited
   const wasIp = loginIpLimiter.check(ip).limited
   if (buckets.includes('user')) loginUserLimiter.hit(username)
-  if (buckets.includes('ip')) loginIpLimiter.hit(ip)
+  if (buckets.includes('ip')) recordIpFailure(ip)
   const nowUser = loginUserLimiter.check(username).limited
   const nowIp = loginIpLimiter.check(ip).limited
   if ((nowUser && !wasUser) || (nowIp && !wasIp)) {
@@ -149,8 +149,7 @@ router.post('/password', validate('json', PasswordBody), async (c) => {
   const { username: rawUsername, password } = c.req.valid('json')
   const username = nameKey(rawUsername)
   const ip = ipKey(c)
-  const release = acquireIp(ip) // synchronous reserve (D-SEC-7)
-  if (!release) fail(429, 'locked_out')
+  const release = await acquireIp(ip) // D-SEC-7: in-flight attempts count against the limit
   try {
     return await withUserLock(username, () => passwordAttempt(c, { username, ip, password }))
   } finally {
@@ -313,7 +312,8 @@ router.post('/totp-setup/finish', requireStage('needs_totp_setup'), validate('js
 
 router.post('/options/passkey', async (c) => {
   const ip = ipKey(c)
-  if (loginIpLimiter.check(ip).limited || passkeyOptionsLimiter.check(ip).limited) fail(429, 'locked_out')
+  if (loginIpLimiter.check(ip).limited) fail(429, 'locked_out')
+  if (passkeyOptionsLimiter.check(ip).limited) fail(429, 'locked_out', 'Terlalu banyak permintaan. Cuba lagi sebentar.')
   passkeyOptionsLimiter.hit(ip) // synchronous with the check: a request-rate cap, bounds auth_challenges growth
   const options = await webauthn.authenticationOptions()
   await sweepChallenges(db)
@@ -329,8 +329,7 @@ const PasskeyBody = z.object({
 
 router.post('/passkey', validate('json', PasskeyBody), async (c) => {
   const ip = ipKey(c)
-  const release = acquireIp(ip) // synchronous reserve (D-SEC-7)
-  if (!release) fail(429, 'locked_out')
+  const release = await acquireIp(ip) // D-SEC-7: in-flight attempts count against the limit
   try {
     return await passkeyAttempt(c, ip)
   } finally {
@@ -342,8 +341,8 @@ async function passkeyAttempt(c, ip) {
   const { response } = c.req.valid('json')
 
   const denied = async (user = null, reason = 'invalid') => {
-    await audit(c, 'login.failed', { user, username: '(kunci laluan)', detail: { method: 'passkey', reason } })
     await recordFailure(c, { username: '', ip, user, buckets: ['ip'] })
+    await audit(c, 'login.failed', { user, username: '(kunci laluan)', detail: { method: 'passkey', reason } })
     fail(400, 'passkey_failed')
   }
 

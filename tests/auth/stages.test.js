@@ -347,3 +347,17 @@ test('concurrent totp-setup/finish: exactly one succeeds', async () => {
   assert.equal(rs.filter((r) => r.status === 200).length, 1, JSON.stringify(tally(rs)))
   assert.equal((await db.get('SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ?', [s.user.id])).n, 10)
 })
+
+test('two backup codes at once on one password_ok session: exactly one wins, the other stays unspent', async () => {
+  const setup = await forcedSetup()
+  const a = await login(setup.user.username)
+  const rs = await Promise.all([0, 1].map((i) => api('POST', '/api/auth/backup-code', { cookie: a.token, body: { code: setup.codes[i] } })))
+  const ok = rs.filter((r) => r.status === 200)
+  assert.equal(ok.length, 1, JSON.stringify(rs.map((r) => r.status)))
+  assert.equal(rs.find((r) => r.status !== 200).status, 401)
+  const left = await db.get('SELECT COUNT(*) AS n FROM backup_codes WHERE user_id = ? AND used_at IS NULL', [setup.user.id])
+  assert.equal(left.n, 9)
+  const losing = setup.codes[rs[0].status === 200 ? 1 : 0]
+  const b = await login(setup.user.username)
+  assert.equal((await api('POST', '/api/auth/backup-code', { cookie: b.token, body: { code: losing } })).status, 200)
+})

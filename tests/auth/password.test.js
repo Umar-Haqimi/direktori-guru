@@ -160,3 +160,29 @@ test('concurrent bad passwords for one username: at most 5 evaluated, the rest 4
   assert.ok(n401 <= 5, `evaluated: ${n401}`)
   assert.equal(n401 + rs.filter((r) => r.status === 429 && r.body.code === 'locked_out').length, 50)
 })
+
+test('IP limit holds under continuous in-flight guesses: at most 20 evaluated, the rest 429', async () => {
+  const total = 60
+  const statuses = []
+  const inflight = new Set()
+  for (let i = 0; i < total; i++) {
+    const p = login('spray.' + i, 'bad-pass-' + i, { ip: '10.9.9.8' }).then((r) => {
+      statuses.push(r.status)
+      inflight.delete(p)
+    })
+    inflight.add(p)
+    if (inflight.size >= 20) await Promise.race(inflight)
+  }
+  await Promise.all(inflight)
+  assert.equal(statuses.length, total)
+  assert.ok(statuses.filter((s) => s === 401).length <= 20, JSON.stringify(statuses))
+  assert.equal(statuses.filter((s) => s !== 401 && s !== 429).length, 0)
+  assert.equal(statuses.filter((s) => s === 429).length, total - statuses.filter((s) => s === 401).length)
+})
+
+test('25 simultaneous correct logins from one IP all succeed (waiters queue, not refused)', async () => {
+  const users = []
+  for (let i = 0; i < 25; i++) users.push(await mkUser())
+  const rs = await Promise.all(users.map((u) => login(u.username, PASSWORD, { ip: '10.9.9.7' })))
+  assert.deepEqual(rs.map((r) => r.status), Array(25).fill(200))
+})

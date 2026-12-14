@@ -3,6 +3,7 @@
 import { now } from '../db.js'
 import { FULL_SESSION_MS, PARTIAL_SESSION_MS, SESSION_TOUCH_MS } from '../config.js'
 import { newToken, sha256Hex } from '../lib/secrets.js'
+import { fail } from '../lib/errors.js'
 
 export const hashToken = (token) => sha256Hex(String(token))
 
@@ -43,7 +44,8 @@ export async function createSession(q, { userId, stage, amr, ip = null, userAgen
  * the same transaction as the change that caused it. `created_at` (the sign-in time) is carried over.
  */
 export async function rotateSession(tx, old, { stage, amr, ip = old.ip, userAgent = old.userAgent }) {
-  await tx.run('DELETE FROM sessions WHERE id = ?', [old.id])
+  const r = await tx.run('DELETE FROM sessions WHERE id = ?', [old.id])
+  if (r.changes !== 1) fail(401, 'not_authenticated') // lost a race: the caller's transaction rolls back
   return createSession(tx, { userId: old.userId, stage, amr, ip, userAgent, createdAt: old.createdAt })
 }
 

@@ -146,8 +146,8 @@ test('counter regression is refused at the route and the stored counter is uncha
 
 test('options are rate-capped per IP (bounds auth_challenges growth)', async () => {
   const rs = []
-  for (let i = 0; i < 31; i++) rs.push((await api('POST', '/api/auth/options/passkey', { ip: '10.4.4.4' })).status)
-  assert.equal(rs.filter((s) => s === 200).length, 30)
-  assert.equal(rs[30], 429)
+  for (let i = 0; i < 121; i++) rs.push((await api('POST', '/api/auth/options/passkey', { ip: '10.4.4.4' })).status)
+  assert.equal(rs.filter((s) => s === 200).length, 120)
+  assert.equal(rs[120], 429)
   assert.equal((await api('POST', '/api/auth/options/passkey', { ip: '10.4.4.5' })).status, 200)
 })
