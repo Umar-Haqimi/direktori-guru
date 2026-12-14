@@ -2,6 +2,7 @@
 // Client secrets: 32 random bytes base64url, returned once, only sha256 hex stored (D-OIDC-6); never audited or logged.
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { config } from '../../config.js'
 import { db } from '../../db.js'
 import { fail } from '../../lib/errors.js'
 import { isUniqueViolation } from '../../lib/db-adapter.js'
@@ -21,7 +22,11 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
 
 /** Exact-URI rule (trap 12): https only; http://localhost|127.0.0.1[:port] only for dev apps; no wildcard, fragment, userinfo. */
 export function isValidRedirectUri(uri, dev) {
-  if (typeof uri !== 'string' || uri.length > 2000 || /[\s*#\\]/.test(uri)) return false
+  // control characters, whitespace, wildcard, fragment, backslash; any '@' (userinfo, even empty); empty authority
+  if (typeof uri !== 'string' || uri.length > 2000 || /[\x00-\x1f\x7f\s*#\\]/.test(uri)) return false
+  if (uri.includes(':///')) return false
+  const authority = uri.replace(/^[^:]*:\/\//, '').split(/[/?]/, 1)[0]
+  if (authority.includes('@')) return false
   let p
   try {
     p = new URL(uri)
@@ -29,6 +34,7 @@ export function isValidRedirectUri(uri, dev) {
     return false
   }
   if (p.username || p.password || !p.hostname) return false
+  if (p.origin === new URL(config.issuer).origin) return false // never the directory's own origin
   if (uri.startsWith('https://')) return p.protocol === 'https:'
   if (dev && uri.startsWith('http://')) return p.protocol === 'http:' && LOCAL_HOSTS.has(p.hostname)
   return false
@@ -162,7 +168,7 @@ router.post('/:id/secret', requireDirectoryAdmin, async (c) => {
   await db.transaction(async (tx) => {
     await Q.setSecretHash(tx, app.id, sha256Hex(clientSecret))
     await revokeClient(app.clientId, { tx }) // the old secret's grants and tokens die with it
-    await audit(tx, c, 'app.secret_rotated', app, { clientId: app.clientId, hadSecret: !!app.secretHash })
+    await audit(tx, c, 'app.secret_rotated', app, { clientId: app.clientId, first: !app.secretHash })
   })
   c.header('Cache-Control', 'no-store')
   return c.json({ clientSecret })

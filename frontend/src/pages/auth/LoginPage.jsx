@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { finishInteraction, hardNavigate, useInteraction, useLogout } from '@/api/auth'
 import { safeNext } from '@/api/client'
-import { useMe } from '@/api/session'
+import { ME, useMe } from '@/api/session'
 import { FullPageSpinner } from '@/components/common/States'
 import { login as copy } from '@/copy/auth'
 import { AuthLayout, FormError } from './AuthLayout'
@@ -27,7 +27,10 @@ export function LoginPage() {
 
   const current = stage ?? me.data?.stage ?? 'none'
   const appName = details.data?.client?.name
-  const noAccessPath = `/tiada-akses${appName ? `?app=${encodeURIComponent(appName)}` : ''}`
+  const noAccessQuery = new URLSearchParams()
+  if (appName) noAccessQuery.set('app', appName)
+  if (uid) noAccessQuery.set('uid', uid) // NoAccessPage aborts the interaction so the app gets access_denied
+  const noAccessPath = `/tiada-akses${noAccessQuery.size ? `?${noAccessQuery}` : ''}`
 
   const complete = useCallback(async () => {
     if (started.current) return
@@ -39,9 +42,15 @@ export function LoginPage() {
     } catch (err) {
       if (err.code === 'no_access') return navigate(noAccessPath, { replace: true })
       started.current = false
+      if (err.code === 'wrong_stage') {
+        // the session is not at the full stage (anymore): refetch it so the page shows the step that is still due
+        setStage(null)
+        qc.invalidateQueries({ queryKey: ME })
+        return
+      }
       setFinishError(err.message)
     }
-  }, [uid, next, navigate, noAccessPath])
+  }, [uid, next, navigate, noAccessPath, qc])
 
   const waiting = me.isPending || (uid && details.isPending)
   useEffect(() => {

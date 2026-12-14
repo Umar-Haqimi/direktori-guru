@@ -80,7 +80,10 @@ const wakeNext = (ip) => {
 export async function acquireIp(ip) {
   const limit = RATE_LIMITS.loginPerIp.limit
   for (;;) {
-    if (loginIpLimiter.check(ip).limited) fail(429, 'locked_out')
+    if (loginIpLimiter.check(ip).limited) {
+      wakeNext(ip) // pass the news on: queued waiters drain one by one, each re-checks and gets its 429 at once
+      fail(429, 'locked_out')
+    }
     const inflight = ipInflight.get(ip) ?? 0
     if (pruneIp(ip) + inflight < limit) {
       ipInflight.set(ip, inflight + 1) // no await between the check and this increment

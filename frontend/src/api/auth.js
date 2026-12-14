@@ -19,6 +19,9 @@ export function useInteraction(uid) {
 
 export const finishInteraction = (uid) => api(`/interaction/${encodeURIComponent(uid)}/finish`, { method: 'POST' })
 
+/** The teacher backs out of an interaction: the app receives error=access_denied. @returns {Promise<{redirectTo}>} */
+export const abortInteraction = (uid) => api(`/interaction/${encodeURIComponent(uid)}/abort`, { method: 'POST' })
+
 /** Full-page navigation (back into /oidc/auth/...). Kept in one place so tests can see it. */
 export function hardNavigate(url) {
   window.location.assign(url)
