@@ -133,9 +133,9 @@ export const findSessionOwner = (q, id) =>
 
 /** Has an oidc.denied audit row already been written for this user and interaction? */
 export async function hasDeniedAudit(q, userId, interactionUid) {
-  const r = await q.get("SELECT 1 AS x FROM audit_log WHERE action = 'oidc.denied' AND actor_id = ? AND detail LIKE ?", [
+  const r = await q.get("SELECT 1 AS x FROM audit_log WHERE action = 'oidc.denied' AND actor_id = ? AND detail LIKE ? ESCAPE '!'", [
     userId,
-    `%"interaction":${JSON.stringify(String(interactionUid))}%`,
+    `%${`"interaction":${JSON.stringify(String(interactionUid))}`.replace(/[!%_]/g, '!$&')}%`,
   ])
   return !!r
 }
@@ -182,6 +182,10 @@ export async function deleteGrantAndTokens(q, grantId) {
 }
 
 /** Everything an account owns in the store except in-flight interactions: grants, tokens, provider sessions. */
+/** Sub of a user by id / id of a user by sub (null when unknown). */
+export const findUserSub = async (q, id) => (await q.get('SELECT sub FROM users WHERE id = ?', [id]))?.sub ?? null
+export const findUserIdBySub = async (q, sub) => (await q.get('SELECT id FROM users WHERE sub = ?', [sub]))?.id ?? null
+
 export const deleteAccountRecords = (q, sub) => q.run("DELETE FROM oidc_store WHERE account_id = ? AND model <> 'Interaction'", [sub])
 
 export { TOKEN_MODELS }

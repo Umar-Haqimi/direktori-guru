@@ -169,7 +169,8 @@ export async function createProvider() {
     if (ctx.oidc?.route !== 'end_session_confirm' || ctx.status < 300 || ctx.status >= 400 || !ctx.oidc.params?.logout) return
     try {
       const loc = ctx.response.get('location')
-      if (loc && new URL(loc, config.issuer).pathname.startsWith('/oidc/auth/')) return
+      const u = loc && new URL(loc, config.issuer)
+      if (u && u.origin === new URL(config.issuer).origin && /^\/oidc\/auth\/[\w-]+$/.test(u.pathname)) return
     } catch {}
     try {
       const token = ctx.cookies.get(SESSION_COOKIE, { signed: false })

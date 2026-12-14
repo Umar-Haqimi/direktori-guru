@@ -62,7 +62,15 @@ async function auditDenied(c, user, clientId, app, uid) {
 }
 
 // Browser navigation from the provider → the SPA's sign-in page (any stage, API §1).
-router.get('/:uid', (c) => c.redirect(`${config.origin}/log-masuk?uid=${encodeURIComponent(c.req.param('uid'))}`, 303))
+// Forced 2FA is applied here, before the SPA loads: its /auth/me and /details run in parallel, so a downgrade inside
+// /details would leave /auth/me reporting a stale `full` stage. Only for a valid interaction; always a 303.
+router.get('/:uid', async (c) => {
+  try {
+    await loadInteraction(c)
+    await enforce2fa(c, c.get('session'), c.get('user'))
+  } catch {}
+  return c.redirect(`${config.origin}/log-masuk?uid=${encodeURIComponent(c.req.param('uid'))}`, 303)
+})
 
 router.get('/:uid/details', async (c) => {
   const { details } = await loadInteraction(c)

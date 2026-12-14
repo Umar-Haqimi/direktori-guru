@@ -7,8 +7,11 @@ import {
   TOKEN_MODELS,
   deleteAccountRecords,
   deleteGrantAndTokens,
+  findUserIdBySub,
+  findUserSub,
   grantIdsForAccount,
   idsForClient,
+  storeDestroy,
 } from '../queries/oidc.js'
 import { deleteUserSessions } from '../queries/sessions.js'
 
@@ -23,9 +26,9 @@ export async function revokeUser(userId, { tx } = {}) {
     let sub = null
     if (typeof userId === 'string' && userId.startsWith('u_')) {
       sub = userId
-      id = (await q.get('SELECT id FROM users WHERE sub = ?', [sub]))?.id ?? null
+      id = await findUserIdBySub(q, sub)
     } else if (userId != null) {
-      sub = (await q.get('SELECT sub FROM users WHERE id = ?', [userId]))?.sub ?? null
+      sub = await findUserSub(q, userId)
     }
     if (sub) {
       for (const grantId of await grantIdsForAccount(q, sub)) await deleteGrantAndTokens(q, grantId)
@@ -41,7 +44,7 @@ export async function revokeClient(clientId, { tx } = {}) {
   return inTx(tx, async (q) => {
     for (const { id } of await idsForClient(q, ['Grant'], clientId)) await deleteGrantAndTokens(q, id)
     for (const { model, id } of await idsForClient(q, TOKEN_MODELS, clientId)) {
-      await q.run('DELETE FROM oidc_store WHERE model = ? AND id = ?', [model, id])
+      await storeDestroy(q, model, id)
     }
   })
 }

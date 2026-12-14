@@ -2,8 +2,7 @@
 // oidc.denied once per interaction, disabled users, cross-client codes.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { BASE, Browser, ISSUER, REDIRECTS, SECRETS, audits, authUrl, db, mkUser, oc, oidcError, sessionRows, stop, userinfo } from './helpers.js'
-import { codeAt } from './helpers.js'
+import { BASE, Browser, ISSUER, REDIRECTS, SECRETS, audits, authUrl, codeAt, db, mkUser, oc, oidcError, sessionRows, stop, userinfo } from './helpers.js'
 
 // dynamic: db.js must load after helpers.js has set the environment
 const { storeFind, storeUpsert } = await import('../../queries/oidc.js')
@@ -63,6 +62,29 @@ test('a genuine RP-initiated logout still ends the directory session and audits 
   assert.equal((await audits('logout')).filter((x) => x.actor_id === u.id).length, 1)
 })
 
+test('a post_logout_redirect_uri on another host whose path looks like /oidc/auth/ cannot suppress the directory logout', async () => {
+  const evil = 'https://app.example/oidc/auth/done'
+  const row = await db.get("SELECT post_logout_redirect_uris AS p FROM apps WHERE client_id = 'kawalan-kelas'")
+  await db.run("UPDATE apps SET post_logout_redirect_uris = ? WHERE client_id = 'kawalan-kelas'", [JSON.stringify([...JSON.parse(row.p || '[]'), evil])])
+  try {
+    const u = await mkUser({ roles: [['kawalan-kelas', 'guru']] })
+    const b = new Browser()
+    const r = await b.appLogin('kawalan-kelas', { user: asUser(u) })
+    const url = new URL(`${ISSUER}/oidc/session/end`)
+    url.searchParams.set('id_token_hint', r.tokens.id_token)
+    url.searchParams.set('post_logout_redirect_uri', evil)
+    const html = await (await b.fetch(url.href)).text()
+    const fields = Object.fromEntries([...html.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]))
+    const post = await b.fetch(new URL(html.match(/action="([^"]+)"/)[1], ISSUER).href, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields) })
+    assert.ok(post.status >= 300 && post.status < 400)
+    assert.ok(post.headers.get('location').startsWith(evil), post.headers.get('location'))
+    assert.equal((await sessionRows(u.id)).length, 0)
+    assert.equal((await audits('logout')).filter((x) => x.actor_id === u.id).length, 1)
+  } finally {
+    await db.run("UPDATE apps SET post_logout_redirect_uris = ? WHERE client_id = 'kawalan-kelas'", [row.p])
+  }
+})
+
 test('response_mode form_post and fragment are refused; omitting it works', async () => {
   const u = await mkUser({ roles: [['kawalan-kelas', 'guru']] })
   for (const mode of ['form_post', 'fragment']) {
@@ -78,7 +100,9 @@ test('response_mode form_post and fragment are refused; omitting it works', asyn
       assert.ok(!p.has('code'))
     } else {
       assert.ok(res.status >= 400, `${mode}: ${res.status}`)
-      assert.ok(!(await res.text()).includes('code='))
+      const text = await res.text()
+      assert.ok(!text.includes('code='))
+      assert.ok(!text.includes('name="code"'))
     }
   }
   const ok = await new Browser().appLogin('kawalan-kelas', { user: asUser(u) })
@@ -123,6 +147,32 @@ test('forced 2FA on SSO: a role with requires_2fa granted after sign-in sends th
   const f = await b.json('POST', `/api/interaction/${uid}/finish`)
   assert.equal(f.status, 200)
   assert.ok((await f.json()).redirectTo)
+})
+
+test('forced 2FA: the 303 into the SPA already downgrades the session, so /auth/me and /details agree', async () => {
+  const u = await mkUser({ roles: [['kawalan-kelas', 'guru']] })
+  const b = new Browser()
+  await b.signIn(u.username)
+  const a = await authUrl('kawalan-kelas')
+  const res = await b.fetch(a.url.href)
+  const uid = new URL(res.headers.get('location'), ISSUER).pathname.split('/').pop()
+  const role = await findAppRole(db, 'kawalan-kelas', 'ketua')
+  await roleQ.setDirectRole(db, { userId: u.id, appId: role.appId, roleId: role.id })
+  const before = b.token
+  const nav = await b.fetch(`${ISSUER}/api/interaction/${uid}`)
+  assert.equal(nav.status, 303)
+  assert.match(nav.headers.get('location'), /\/log-masuk\?uid=/)
+  assert.ok(nav.headers.getSetCookie().some((c) => c.startsWith('dg_session=')), 'the 303 carries the rotated session cookie')
+  assert.notEqual(b.token, before)
+  const [me, det] = await Promise.all([b.json('GET', '/api/auth/me'), b.json('GET', `/api/interaction/${uid}/details`)])
+  assert.equal((await me.json()).stage, 'needs_totp_setup')
+  assert.equal((await det.json()).canFinish, false)
+  const start = await (await b.json('POST', '/api/auth/totp-setup/start')).json()
+  assert.equal((await b.json('POST', '/api/auth/totp-setup/finish', { code: await codeAt(start.secret) })).status, 200)
+  const f = await b.json('POST', `/api/interaction/${uid}/finish`)
+  assert.equal(f.status, 200)
+  const out = await b.navigate((await f.json()).redirectTo)
+  assert.ok(out.callback?.searchParams.get('code'))
 })
 
 test('oidc.denied is written once per interaction from /details, not per poll or again by /finish', async () => {
