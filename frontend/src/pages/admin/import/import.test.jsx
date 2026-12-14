@@ -34,7 +34,7 @@ function wrap(ui) {
   )
 }
 
-const apps = { items: [{ id: 1, clientId: 'kawalan-kelas', name: 'Kawalan Kelas', isDirectory: false }, { id: 2, clientId: 'direktori', name: 'Direktori', isDirectory: true }] }
+const apps = { items: [{ id: 1, clientId: 'kawalan-kelas', name: 'Kawalan Kelas', isDirectory: false }, { id: 2, clientId: 'direktori', name: 'Direktori', isDirectory: true }, { id: 3, clientId: 'laporan', name: 'Laporan Bulanan', isDirectory: false }] }
 const previewBody = {
   clientId: 'kawalan-kelas',
   exportedAt: '2026-12-20T02:15:00.000Z',
@@ -110,8 +110,9 @@ describe('ImportPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Sahkan import' }))
     const list = await screen.findByTestId('totp-changed')
     expect(within(list).getByText('Ali Hassan')).toBeInTheDocument()
-    expect(within(list).getByText(/daripada laporan/)).toBeInTheDocument()
-    expect(screen.getByTestId('password-kept')).toHaveTextContent('ali')
+    expect(within(list).getByText(/daripada Laporan Bulanan/)).toBeInTheDocument()
+    expect(list).not.toHaveTextContent('daripada laporan')
+    expect(screen.getByTestId('password-kept')).toHaveTextContent('daripada Laporan Bulanan')
     expect(screen.getByRole('link', { name: 'Selesaikan baki' })).toHaveAttribute('href', '/pentadbiran/import/baki')
     expect(calls.some((c) => c.key === 'POST /admin/imports/confirm')).toBe(true)
   })
@@ -134,6 +135,27 @@ describe('LeftoversPage', () => {
     id: 3, importId: 1, clientId: 'laporan', legacyUserId: 7, legacyUsername: 'ahmad', legacyName: 'Ahmad Z',
     legacyRole: 'guru', reason: 'name_mismatch', resolvedAt: null, resolvedBy: null, resolution: null,
   }
+
+  it('Selesai tab shows app name, resolution, resolver and resolved user', async () => {
+    const user = userEvent.setup()
+    mockFetch({
+      'GET /admin/import-leftovers': {
+        items: [{
+          ...leftover, appName: 'Laporan Bulanan', resolvedAt: '2026-12-21T03:00:00.000Z',
+          resolvedBy: { id: 1, name: 'Admin Satu' }, resolution: 'created',
+          resolvedUser: { id: 42, username: 'ahmad.z', name: 'Ahmad Zaki' },
+        }],
+      },
+    })
+    wrap(<LeftoversPage />)
+    await user.click(await screen.findByRole('tab', { name: /Selesai/ }))
+    const row = (await screen.findByText('ahmad')).closest('tr')
+    expect(within(row).getByText('Laporan Bulanan')).toBeInTheDocument()
+    expect(within(row).queryByText('laporan')).toBeNull()
+    expect(within(row).getByText('Akaun dicipta')).toBeInTheDocument()
+    expect(row).toHaveTextContent('Admin Satu')
+    expect(row).toHaveTextContent('Ahmad Zaki (ahmad.z)')
+  })
 
   it('Pautkan ke… searches users and posts { userId }', async () => {
     const user = userEvent.setup()

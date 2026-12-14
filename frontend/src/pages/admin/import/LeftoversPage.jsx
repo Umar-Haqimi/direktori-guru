@@ -249,13 +249,18 @@ export function LeftoversPage() {
                     <td className="font-mono text-sm">{l.legacyUsername}</td>
                     <td>{l.legacyName}</td>
                     <td>{l.legacyRole}</td>
-                    <td>{l.clientId}</td>
+                    <td>{l.appName ?? l.clientId}</td>
                     <td><ReasonTag reason={l.reason} /></td>
                     <td>
                       {resolved ? (
                         <div className="text-sm">
                           <div className="font-medium">{res.r}</div>
                           <div className="text-muted-foreground">{res.by}</div>
+                          {l.resolvedUser ? (
+                            <div className="text-muted-foreground">
+                              {l.resolvedUser.name} ({l.resolvedUser.username})
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <div className="flex flex-wrap gap-2">

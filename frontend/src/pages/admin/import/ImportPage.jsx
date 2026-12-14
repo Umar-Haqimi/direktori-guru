@@ -157,9 +157,9 @@ function PreviewTable({ preview }) {
   )
 }
 
-function Summary({ result, appName, onReset }) {
+function Summary({ result, apps, onReset }) {
   const s = result.summary ?? {}
-  const appOf = (id) => id
+  const appOf = (id) => apps.find((a) => a.clientId === id)?.name ?? id
   return (
     <Card>
       <CardHeader>
@@ -199,7 +199,7 @@ function Summary({ result, appName, onReset }) {
               {s.passwordKeptFrom.map((u) => (
                 <li key={u.userId} className="rounded-lg border border-border px-3 py-2">
                   <span className="font-mono">{u.username}</span>{' '}
-                  <span className="text-muted-foreground">{t.passwordKeptRow(t.keptFrom(u.keptFrom))}</span>
+                  <span className="text-muted-foreground">{t.passwordKeptRow(t.keptFrom(appOf(u.keptFrom)))}</span>
                 </li>
               ))}
             </ul>
@@ -215,7 +215,6 @@ function Summary({ result, appName, onReset }) {
             {t.importAnother}
           </Button>
         </div>
-        <span className="sr-only">{appName}</span>
       </CardContent>
     </Card>
   )
@@ -248,7 +247,7 @@ function History() {
               <tr key={i.id}>
                 <td>{formatDateTime(i.at)}</td>
                 <td>{i.appName}</td>
-                <td>{i.importedBy}</td>
+                <td>{i.importedBy?.name ?? (typeof i.importedBy === 'object' ? '' : i.importedBy)}</td>
                 <td>{t.summaryText(i.summary ?? {})}</td>
               </tr>
             ))}
@@ -359,7 +358,7 @@ export function ImportPage() {
       />
 
       {result ? (
-        <Summary result={result} appName={appName} onReset={reset} />
+        <Summary result={result} apps={appList} onReset={reset} />
       ) : (
         <>
           <Step title={`1. ${t.stepApp}`}>
