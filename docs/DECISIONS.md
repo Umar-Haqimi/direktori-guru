@@ -250,3 +250,6 @@ Single-flight works per refresh token inside one process. If an app runs more th
 - **No slip on "Cipta akaun baharu".** It returns `{leftover, user}` and no slip, because the account keeps its imported credentials.
 - **Leftover resolution.** Stored as `linked:<id>`, `created:<id>` or `ignored`. `payload_enc` is cleared when a leftover is resolved.
 - **Export scripts.** There is one per app: `client-kit/scripts/export-kawalan-kelas.js` and `client-kit/scripts/export-laporan.js`, used as `IMPORT_CODE=… node <script> [--out /tmp/<client>.bundle]`. They replace `export-for-directory.js` from SPEC §2.1, §5.4 and M6. Laporan is a Node app, not FastAPI.
+
+### D-CLI-1 — Grace period on directory outage (W5, from the T15 review)
+SPEC trap 7 says only `invalid_grant` ends an app session. The client guides add `DIRECTORY_GRACE_MS` (default 30 min): if every recheck since `unreachable_since` failed as `unreachable` for longer than this, the app ends the session. Reason: otherwise a teacher disabled during a directory outage keeps access indefinitely. Configurable per app; a successful recheck clears `unreachable_since`. Documented in CLIENT_GUIDE §5.
