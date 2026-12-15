@@ -84,12 +84,12 @@ test('scripted run: nothing secret reaches stdout/stderr/console', async () => {
   assert.equal(grant.status, 200)
   const reset = await ab.json('POST', `/api/admin/users/${user.id}/reset-password`)
   assert.equal(reset.status, 200)
-  note('temp password (reset slip)', (await reset.json()).slip.tempPassword)
+  const resetSlip = (await reset.json()).slip // the reset invalidated the creation slip: this is the live temp password
+  note('temp password (reset slip)', resetSlip.tempPassword)
 
   // 3. forced password change, forced TOTP setup, backup codes
   const gb = new Browser()
-  const first = await (await gb.json('POST', '/api/auth/password', { username: 'guru.baru.log', password: slip.tempPassword })).json()
-  const second = first.stage === 'needs_password_change' ? first : await (await gb.json('POST', '/api/auth/password', { username: 'guru.baru.log', password: (await (await ab.json('POST', `/api/admin/users/${user.id}/reset-password`)).json()).slip.tempPassword })).json()
+  const second = await (await gb.json('POST', '/api/auth/password', { username: 'guru.baru.log', password: resetSlip.tempPassword })).json()
   assert.equal(second.stage, 'needs_password_change', JSON.stringify(second))
   await trace(gb, 'forced change')
   note('new password', NEW_PASSWORD)

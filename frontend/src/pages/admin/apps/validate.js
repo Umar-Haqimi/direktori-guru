@@ -19,13 +19,14 @@ const directoryOrigin = () => (typeof window !== 'undefined' ? (window.location?
 
 /** Returns an error sentence for one redirect-style URI, or null when it is acceptable. */
 export function uriError(uri, dev) {
+  if (uri.length > 2000) return copy.errors.uriHttps(uri) // the server's cap
   if (uri.includes('*')) return copy.errors.uriWildcard(uri)
   if (uri.includes('#')) return copy.errors.uriFragment(uri)
   if (BAD_CHARS_RE.test(uri) || uri.includes(':///')) return copy.errors.uriHttps(uri)
   const authority = uri.replace(/^[^:]*:\/\//, '').split(/[/?]/, 1)[0]
   if (authority.includes('@')) return copy.errors.uriHttps(uri) // userinfo, even an empty one
   try {
-    if (new URL(uri).origin === directoryOrigin()) return copy.errors.uriHttps(uri) // never the directory's own origin
+    if (new URL(uri).origin === directoryOrigin()) return copy.errors.uriHttps(uri) // never the directory's own origin (in production the SPA origin equals the issuer)
   } catch {
     return copy.errors.uriHttps(uri)
   }

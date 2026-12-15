@@ -67,6 +67,7 @@ for (const [name, patch, message] of refusals) {
     assert.ok(r.code !== null, 'exited by itself, not killed')
     assert.match(r.out, message)
     assert.doesNotMatch(r.out, /Listening on/)
+    if (env.APP_SECRET) assert.ok(!r.out.includes(env.APP_SECRET), 'APP_SECRET is not printed on refusal')
   })
 }
 
