@@ -67,7 +67,7 @@ describe('ImportPage', () => {
     expect(screen.getByTestId('import-code')).toHaveTextContent('CODE123')
     expect(screen.getByTestId('countdown')).toHaveTextContent(/^(60:00|59:5\d)$/)
     expect(screen.getByTestId('export-command')).toHaveTextContent(
-      'node scripts/export-for-directory.js --code CODE123 --out /tmp/kawalan-kelas.bundle',
+      'IMPORT_CODE=CODE123 node scripts/export-kawalan-kelas.js --out /tmp/kawalan-kelas.bundle',
     )
     expect(screen.getByText(/padam fail \.bundle/)).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Direktori' })).toBeNull()

@@ -63,9 +63,8 @@ test('logout clears the cookie: Secure, Path=/, expired', async () => {
   assert.match(out.setCookie, /Max-Age=0|Expires=Thu, 01 Jan 1970/i)
 })
 
-// Defect (reported, not fixed here: middleware/auth.js is T8's): clearSessionCookie passes only { path, secure }, so the
-// deletion header lacks HttpOnly and SameSite. Harmless in browsers (name/path/Secure match), but not "the same flags".
-test('logout clears the cookie with the same flags', { todo: 'clearSessionCookie omits HttpOnly and SameSite (middleware/auth.js)' }, async () => {
+// The clearing Set-Cookie carries the same flags as the one that set the cookie; only the expiry differs.
+test('logout clears the cookie with the same flags', async () => {
   const u = await mkUser()
   const s = await login(u.username)
   const out = await api('POST', '/api/auth/logout', { cookie: s.token })

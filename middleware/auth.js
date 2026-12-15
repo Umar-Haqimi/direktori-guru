@@ -22,7 +22,9 @@ export function setSessionCookie(c, token, stage) {
 }
 
 export function clearSessionCookie(c) {
-  deleteCookie(c, SESSION_COOKIE, { path: '/', secure: config.cookieSecure })
+  // same flags as the cookie that set it (HttpOnly, SameSite, Path, Secure); deleteCookie only changes the expiry
+  const { httpOnly, sameSite, secure, path } = cookieOptions(0)
+  deleteCookie(c, SESSION_COOKIE, { httpOnly, sameSite, secure, path })
 }
 
 /** Global on /api/*: sets c.get('session') and c.get('user') (or null). */

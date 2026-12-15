@@ -141,10 +141,18 @@ test('a failing request never echoes secrets in the error body', async () => {
   assert.ok(!text.includes('Salah-Salah-123'))
 })
 
-// Defect (reported, not fixed here: app.js is frozen): hono/csrf answers a form-like cross-site POST with a plain-text
-// 403, not the { detail, code } JSON of docs/API.md §0.
-test('CSRF refusal of a form-like POST is JSON { detail }', { todo: 'hono/csrf replies text/plain "Forbidden" (app.js frozen)' }, async () => {
+// D-API-4: the CSRF layer's refusal is the standard { detail, code } JSON of docs/API.md §0, not hono/csrf's plain text.
+test('CSRF refusal of a form-like POST is JSON { detail, code }', async () => {
   const r = await call('/api/auth/password', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example' }, body: 'a=b' })
   assert.equal(r.status, 403)
-  assert.ok((await r.json()).detail)
+  assert.match(r.headers.get('content-type') ?? '', /application\/json/)
+  const body = await r.json()
+  assert.ok(body.detail)
+  assert.equal(body.code, 'csrf')
+})
+
+test('a same-origin form-like POST is not refused by the CSRF layer', async () => {
+  const r = await call('/api/auth/password', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN }, body: 'a=b' })
+  const body = await r.json().catch(() => ({}))
+  assert.ok(!(r.status === 403 && body.code === 'csrf'), `status ${r.status} ${JSON.stringify(body)}`)
 })

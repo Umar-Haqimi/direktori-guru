@@ -57,9 +57,14 @@ function Step({ title, children, dim }) {
   )
 }
 
+// Export script per app, run inside that app's container (docs/IMPORT_FORMAT.md, docs/CUTOVER.md §3.2).
+const EXPORT_SCRIPTS = { 'kawalan-kelas': 'export-kawalan-kelas.js', laporan: 'export-laporan.js' }
+
 function CodeBox({ code, clientId, expiresAt }) {
   const left = useSecondsLeft(expiresAt)
-  const command = `node scripts/export-for-directory.js --code ${code} --out /tmp/${clientId}.bundle`
+  // per-app scripts (D-IMP-1); an unknown app falls back to the same shape by its clientId
+  const script = EXPORT_SCRIPTS[clientId] ?? `export-${clientId}.js`
+  const command = `IMPORT_CODE=${code} node scripts/${script} --out /tmp/${clientId}.bundle`
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">{t.codeOnce}</p>
