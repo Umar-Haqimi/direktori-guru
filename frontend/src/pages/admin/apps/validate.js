@@ -11,12 +11,27 @@ export function splitLines(text) {
     .filter(Boolean)
 }
 
+// Same rejects as routes/admin/apps.js isValidRedirectUri: control characters, whitespace, backslash.
+const BAD_CHARS_RE = /[\x00-\x1f\x7f\s\\]/
+
+/** The directory's own origin: the SPA is served by the directory, so the page's origin is the issuer's (null when unknown). */
+const directoryOrigin = () => (typeof window !== 'undefined' ? (window.location?.origin ?? null) : null)
+
 /** Returns an error sentence for one redirect-style URI, or null when it is acceptable. */
 export function uriError(uri, dev) {
+  if (uri.length > 2000) return copy.errors.uriHttps(uri) // the server's cap
   if (uri.includes('*')) return copy.errors.uriWildcard(uri)
   if (uri.includes('#')) return copy.errors.uriFragment(uri)
-  if (uri.startsWith('https://') && uri.length > 'https://'.length && !/\s/.test(uri)) return null
-  if (LOCAL_RE.test(uri) && !/\s/.test(uri)) return dev ? null : copy.errors.uriLocal(uri)
+  if (BAD_CHARS_RE.test(uri) || uri.includes(':///')) return copy.errors.uriHttps(uri)
+  const authority = uri.replace(/^[^:]*:\/\//, '').split(/[/?]/, 1)[0]
+  if (authority.includes('@')) return copy.errors.uriHttps(uri) // userinfo, even an empty one
+  try {
+    if (new URL(uri).origin === directoryOrigin()) return copy.errors.uriHttps(uri) // never the directory's own origin (in production the SPA origin equals the issuer)
+  } catch {
+    return copy.errors.uriHttps(uri)
+  }
+  if (uri.startsWith('https://') && uri.length > 'https://'.length) return null
+  if (LOCAL_RE.test(uri)) return dev ? null : copy.errors.uriLocal(uri)
   return copy.errors.uriHttps(uri)
 }
 

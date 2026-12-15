@@ -1,0 +1,12 @@
+**/node_modules
+frontend/dist
+database
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.swarm
+tests
+*.log
+.DS_Store

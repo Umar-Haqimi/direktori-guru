@@ -162,6 +162,8 @@ async function decideMerge(q, existing, otherLinks, u, app) {
   return d
 }
 
+const CREDENTIAL_REFUSED = 'Kelayakan akaun ini tidak boleh diganti oleh import. Muat semula dan cuba lagi.'
+
 async function applyMerge(tx, existing, u, d, { app, actor, ip }) {
   const replaced = []
   if (d.setPassword) {
@@ -170,12 +172,12 @@ async function applyMerge(tx, existing, u, d, { app, actor, ip }) {
       passwordChangedAt: u.password_changed_at,
       mustChangePassword: u.must_change_password,
     })
-    if (wrote.changes !== 1) throw new Error('import credential write refused')
+    if (wrote.changes !== 1) fail(409, 'credential_write_refused', CREDENTIAL_REFUSED)
     replaced.push('password')
   }
   if (d.totp === 'adopt') {
     const wroteTotp = await Q.setTotp(tx, existing.id, encrypt(u.totp_secret, config.keys.totp), u.totp_last_step)
-    if (wroteTotp.changes !== 1) throw new Error('import credential write refused')
+    if (wroteTotp.changes !== 1) fail(409, 'credential_write_refused', CREDENTIAL_REFUSED)
     replaced.push('totp')
   }
   if (replaced.length) {
@@ -434,6 +436,21 @@ const asItem = (raw, payload) => ({
   role: raw.legacy_role,
   ...payload,
 })
+/**
+ * lib/bundle.js's BundleUser schema is not exported, so its per-field type checks are repeated here for a stored
+ * payload (base32 TOTP secret, real booleans): a tampered or corrupt payload must not reach validateRow or the merge.
+ */
+function checkLeftoverTypes(item) {
+  const ok =
+    typeof item.must_change_password === 'boolean' &&
+    typeof item.disabled === 'boolean' &&
+    (item.totp_secret == null || (typeof item.totp_secret === 'string' && /^[A-Z2-7]+=*$/i.test(item.totp_secret))) &&
+    Number.isInteger(item.legacy_id) && item.legacy_id > 0 &&
+    typeof item.username === 'string' && typeof item.name === 'string' && typeof item.role === 'string' &&
+    (item.totp_last_step == null || Number.isInteger(item.totp_last_step))
+  if (!ok) fail(400, 'bundle_corrupt')
+}
+
 /** The stored payload as an item, re-validated like a bundle row (defence in depth); bundle_corrupt when it fails. */
 function leftoverItem(raw) {
   let item
@@ -443,6 +460,7 @@ function leftoverItem(raw) {
     fail(400, 'bundle_corrupt')
   }
   if (!item || typeof item !== 'object') fail(400, 'bundle_corrupt')
+  checkLeftoverTypes(item)
   validateRow(item)
   return item
 }

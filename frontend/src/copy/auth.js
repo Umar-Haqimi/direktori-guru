@@ -67,6 +67,7 @@ export const noAccess = {
   body: (app) => `Akaun anda belum diberi akses ke ${app}. Minta pentadbir aplikasi itu.`,
   fallbackApp: 'aplikasi ini',
   home: 'Kembali ke laman utama',
+  backToApp: (app) => `Kembali ke ${app}`,
 }
 
 export const logout = {

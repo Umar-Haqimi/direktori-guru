@@ -108,4 +108,30 @@ describe('validateApp', () => {
     expect(validateApp({ ...base, redirectUris: 'http://a.my/cb' }, { requireClientId: true }).redirectUris).toBeTruthy()
     expect(validateApp({ ...base, clientId: 'AB' }, { requireClientId: true }).clientId).toBeTruthy()
   })
+  it('mirrors the server: rejects @ in the authority, :///, control chars, whitespace and backslash', () => {
+    const bad = [
+      'https://a.my@evil.example/cb',
+      'https://@a.my/cb',
+      'https://user:pw@a.my/cb',
+      'https:///a.my/cb',
+      'https://a.my/c\u0000b',
+      'https://a.my/c\u001fb',
+      'https://a.my/c\u007fb',
+      'https://a.my/c b',
+      'https://a.my/c\tb',
+      'https://a.my\\evil.example/cb',
+      'https://a.my/cb\\x',
+    ]
+    for (const uri of bad) {
+      expect(validateApp({ ...base, redirectUris: uri }, { requireClientId: true }).redirectUris, JSON.stringify(uri)).toBeTruthy()
+      expect(validateApp({ ...base, postLogoutRedirectUris: uri }, { requireClientId: true }).postLogoutRedirectUris, JSON.stringify(uri)).toBeTruthy()
+    }
+    expect(validateApp({ ...base, redirectUris: 'https://a.my/cb?next=/x@y' }, { requireClientId: true })).toEqual({})
+    expect(validateApp({ ...base, redirectUris: 'http://localhost@evil.example/cb', dev: true }, { requireClientId: true }).redirectUris).toBeTruthy()
+  })
+  it("rejects the directory's own origin (the page's origin), even for a dev app", () => {
+    const own = `${window.location.origin}/cb`
+    expect(validateApp({ ...base, redirectUris: own, dev: true }, { requireClientId: true }).redirectUris).toBeTruthy()
+    expect(validateApp({ ...base, redirectUris: 'http://localhost:5999/cb', dev: true }, { requireClientId: true })).toEqual({})
+  })
 })
