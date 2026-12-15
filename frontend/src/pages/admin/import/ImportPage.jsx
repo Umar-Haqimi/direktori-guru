@@ -57,9 +57,14 @@ function Step({ title, children, dim }) {
   )
 }
 
+// Export scripts that exist in client-kit/scripts, run inside that app's container
+// (see docs/IMPORT_FORMAT.md and docs/CUTOVER.md §3.2). Apps not listed get a neutral instruction.
+const EXPORT_SCRIPTS = { 'kawalan-kelas': 'export-kawalan-kelas.js', laporan: 'export-laporan.js' }
+
 function CodeBox({ code, clientId, expiresAt }) {
   const left = useSecondsLeft(expiresAt)
-  const command = `node scripts/export-for-directory.js --code ${code} --out /tmp/${clientId}.bundle`
+  const script = EXPORT_SCRIPTS[clientId]
+  const command = script ? `IMPORT_CODE=${code} node scripts/${script} --out /tmp/${clientId}.bundle` : null
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">{t.codeOnce}</p>
@@ -85,11 +90,17 @@ function CodeBox({ code, clientId, expiresAt }) {
         )}
       </p>
       <div className="flex flex-col gap-2">
-        <span className="text-sm font-medium">{t.commandIntro}</span>
-        <div className="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-background p-3">
-          <code data-testid="export-command" className="min-w-0 flex-1 font-mono text-sm break-all">{command}</code>
-          <CopyButton value={command} label={t.commandLabel} className="h-11 md:h-9" />
-        </div>
+        {command ? (
+          <>
+            <span className="text-sm font-medium">{t.commandIntro}</span>
+            <div className="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-background p-3">
+              <code data-testid="export-command" className="min-w-0 flex-1 font-mono text-sm break-all">{command}</code>
+              <CopyButton value={command} label={t.commandLabel} className="h-11 md:h-9" />
+            </div>
+          </>
+        ) : (
+          <p data-testid="export-unknown" className="text-sm">{t.commandUnknown}</p>
+        )}
       </div>
       <Alert>
         <CircleAlert aria-hidden="true" />

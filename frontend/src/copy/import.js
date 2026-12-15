@@ -18,6 +18,7 @@ export const importCopy = {
   expired: 'Kod telah tamat tempoh. Jana kod baharu.',
   commandIntro: 'Jalankan arahan ini dalam kontena aplikasi:',
   commandLabel: 'Arahan',
+  commandUnknown: 'Jalankan skrip eksport aplikasi ini (lihat docs/IMPORT_FORMAT.md) dengan IMPORT_CODE ditetapkan kepada kod di atas.',
   deleteReminder: 'Selepas dimuat naik, padam fail .bundle daripada pelayan. Ia mengandungi kata laluan dan kod pengesah.',
   fileLabel: 'Fail .bundle',
   pasteLabel: 'Atau tampal kandungan fail',
