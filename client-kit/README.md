@@ -4,7 +4,9 @@ One file, `lib/directory-client.js`, copied verbatim into an app. It signs teach
 (OIDC authorization code + PKCE S256), re-checks access with the refresh token, and signs out. It imports nothing
 from the directory repo.
 
-The kit is JavaScript only. An app not written in JS follows `docs/CLIENT_GUIDE.md` instead (written by a later task).
+The kit is JavaScript only. Both built apps, Kawalan Kelas and Laporan, are Node/Hono apps, so they copy it as it is
+(`docs/MIGRATE-KAWALAN.md`, `docs/MIGRATE-LAPORAN.md`). An app not written in JS (for example the possible Kehadiran koko, which is FastAPI)
+follows the protocol section of `docs/CLIENT_GUIDE.md` instead.
 
 ## Install
 
@@ -45,7 +47,7 @@ All functions are on the object returned by `createDirectoryClient()`. The kit s
 ## Hono example
 
 Names marked `// app-supplied` (`createAppSession`, `saveSession`, `destroyAppSession`, `c.get('session')`, the pending store) are placeholders for
-your own session code; the kit does not provide them. `pending` is kept server-side under an opaque id, so the browser only ever holds the id.
+your own session code; the kit does not provide them. If the pending store is a database table, `GET /start` is unauthenticated and writes a row per hit: rate limit it per IP and cap or prune the table (`docs/CLIENT_GUIDE.md` section 4). `pending` is kept server-side under an opaque id, so the browser only ever holds the id.
 
 ```js
 import { Hono } from 'hono'
