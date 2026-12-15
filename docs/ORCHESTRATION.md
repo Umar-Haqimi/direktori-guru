@@ -43,6 +43,7 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T16 | Hardening + release files | §6, M8, §9 | T9 T10 T11 T12 T13 | `tests/hardening/**`, `Dockerfile`, `.dockerignore`, `.env.example`, `README.md`, `docs/DEVICE_TEST.md`, follow-ups: `routes/admin/imports.js`, `tests/import/**`, `frontend/src/pages/admin/apps/validate.js`, `frontend/src/pages/admin/apps/*.test.jsx`, `frontend/src/copy/auth.js`, `frontend/src/pages/auth/NoAccessPage.jsx` | sonnet | log hygiene test; prod boot refusals; npm audit clean |
 
 | T17 | Review follow-ups (non-blocking items from W2–W3 reviews) | §6, D-OIDC-15 | T8–T12 | `middleware/limits.js`, `routes/me.js`, `routes/admin/apps.js`, `queries/oidc.js`, `frontend/src/pages/auth/**`, `frontend/src/api/auth.js`, `tests/me/**`, `tests/admin/apps/**`, `tests/auth/**`, `tests/oidc/**` | sonnet | listed items each tested |
+| T18 | Final fixes: logout cookie flags, CSRF JSON tests, per-app export command in import UI | §6, D-API-4, D-IMP-1 | T16 | `middleware/auth.js`, `tests/hardening/**`, `frontend/src/pages/admin/import/ImportPage.jsx`, `frontend/src/pages/admin/import/import.test.jsx`, `frontend/src/copy/import.js` | sonnet | 0 todo tests; import page shows per-app command |
 
 ## Waves
 
@@ -53,6 +54,7 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | W3 | T9, T10, T11, T12 | 4 |
 | W4 | T13, T14, T17 | 3 |
 | W5 | T15, T16 | 2 |
+| W6 | T18 | 1 |
 | — | acceptance verifier (opus) | |
 
 ## Status
@@ -69,3 +71,4 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T13 | merged (W4; 2 retries — import account takeover, directory-origin merge, PHC DoS, group-role shield) |
 | T15 | merged (W5; 1 retry — Laporan v2 migration skipped on fresh DB, accounts guard, /start limits) |
 | T16 | merged (W5; 1 retry — log-hygiene and prod-boot secret coverage) |
+| T18 | running (W6) |
