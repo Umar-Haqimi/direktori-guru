@@ -46,7 +46,7 @@ Directory:
    needs shell access to the container, which is why the Dokploy account is part of the security plan.
 5. Known limitation (D-GAP-1): **ownership cannot be transferred** through the directory. The Pemilik role is protected and held by exactly one person; the owner cannot grant it to someone else and cannot drop it
    (`last_owner`). Until a transfer endpoint exists, the only supported hand-over is for the successor to take over the existing owner account: the operator runs `reset-owner` in the container and gives them the
-   temporary password (with the incumbent's consent), and the successor sets their own password and 2FA. That moves the *account*, not the role. The same holds for `kawalan-kelas:pemilik` and `laporan:owner`.
+   temporary password (with the incumbent's consent), and the successor sets their own password and 2FA. That moves the *account*, not the role: the successor inherits the incumbent's **username and display name**, and the audit trail will keep showing that identity for everything they do (rename it in the directory afterwards if that matters). The reset also **locks the incumbent out** (password, authenticator-app secret and passkeys are all cleared), which is why their consent is needed first. The same holds for `kawalan-kelas:pemilik` and `laporan:owner`.
    Kawalan Kelas's old `POST /api/owner/transfer` stops working in directory mode (404 `directory_mode`) because the role then comes from the directory.
 6. Create the other directory admins (Pentadbir). Do not hand-create teachers who will be imported: the import creates and links them.
 
@@ -63,7 +63,7 @@ Directory:
 1. **Start the freeze** (T-0). Announce in the staff group (section 7, notice B). From now until step 9: no account created, edited, reset or disabled in Kawalan Kelas, no password changes. Attendance
    can continue: it does not touch the data that is exported.
 2. In the directory: Pentadbiran → Aplikasi → Kawalan Kelas → check the URIs, "Jana rahsia" if not done, keep the secret.
-3. Pentadbiran → Import → Kawalan Kelas → "Kod import baharu"; copy the code (valid 60 minutes).
+3. Only when you are ready to run the export in step 4 (container terminal open, the second admin watching): Pentadbiran → Import → Kawalan Kelas → "Kod import baharu"; copy the code. It is valid for 60 minutes, single use, and the freeze window is about the same length, so do not generate it at T-0 or earlier; a code that expires mid-freeze means generating another and repeating the upload.
 4. In the Kawalan Kelas container: run the export, upload, "Semak fail", "Sahkan import" (`docs/MIGRATE-KAWALAN.md` section 9, steps 3 and 4). Compare the preview counts with the printed number.
 5. Resolve leftovers (Import → "Lihat baki"); read the import summary, and note the teachers listed under "Aplikasi pengesah berubah" for a personal message.
 6. **Delete the bundle**: `rm -f /tmp/kawalan-kelas.bundle` in the container, and on any machine you copied it to.
@@ -95,7 +95,7 @@ records appear missing. A single teacher's problem is fixed in the directory (ro
 1. Dokploy → Kawalan Kelas → Environment: `AUTH_MODE=local`. **Redeploy.** (Leave the `DIRECTORY_*` values in place.)
 2. End every session so that nobody keeps a directory-mode session that the directory no longer controls. In the container (SQLite):
    ```sh
-   node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.APP_DB_PATH||'database/data.db');console.log(d.prepare('DELETE FROM sessions').run().changes,'sessions ended')"
+   cd /app && node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.APP_DB_PATH||'database/data.db');console.log(d.prepare('DELETE FROM sessions').run().changes,'sessions ended')"
    ```
    (MySQL: `DELETE FROM sessions;` with the `mysql` client and the `APP_DB_*` credentials.) Everyone signs in again with the local login.
 3. Check: password sign-in, 2FA code, passkey sign-in, attendance. Passwords, passkeys and TOTP in the local tables were never touched.

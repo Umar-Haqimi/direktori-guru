@@ -104,6 +104,9 @@ Rules that matter:
 - **`pending` is secret.** It holds the PKCE code verifier. A signed cookie is not enough (signed is not encrypted). Keep it in your database
   (a small `directory_pending` table keyed by `sha256(opaque id)`, 10 minute expiry), or in an AES-256-GCM sealed cookie. Delete it on
   first use, success or failure.
+- **Protect `GET /start`.** It is unauthenticated and, with a database-backed `pending` store, inserts a row on every hit, so a loop of requests fills the table.
+  Do both: rate limit it per client IP with the app's existing limiter (Kawalan Kelas `lib/rate-limit.js` `createRateLimiter`; Laporan `middleware/rateLimit.js` `isLimited` / `recordFailure`;
+  count every hit, about 20 per 15 minutes per IP) and bound the table (prune expired rows on each insert, and refuse with 503 when more than N unexpired rows exist; the migration guides use 1000).
 - **`callback` takes the request URL but only uses its query.** Behind Cloudflare and Traefik the app sees `http://` and an internal host; the
   kit rebuilds the URL from `DIRECTORY_REDIRECT_URI`, so this is safe.
 - **`next` is reduced to a same-origin relative path** (`/...`, never `//` or an absolute URL). Redirect to the `next` the kit returns, nothing else (trap 13).
@@ -127,7 +130,12 @@ An app session outlives the directory's decision unless you ask again. Store, **
 
 The unreachable grace period: remember when the outage began (`unreachable_since`). If it lasts longer than 30 minutes (`DIRECTORY_GRACE_MS`), end
 the session; otherwise keep serving. A directory outage must not log everyone out, and it must not give a disabled teacher unlimited
-time either. Anything else (`invalid_client`, a bad secret) is thrown by the kit and surfaces as a 500; fix the configuration.
+time either.
+
+**Deliberate deviation from SPEC trap 7.** The spec says only `invalid_grant` ends a session. This guide adds a limit on top: after `DIRECTORY_GRACE_MS` of continuous unreachability the app ends the session anyway.
+Reason: a teacher disabled (or stripped of their role) while the directory is down would otherwise keep access for as long as the outage lasts, since the app can never learn it. Thirty minutes is long enough
+to ride out a restart or a short network fault and short enough to bound that exposure. It is configurable: set `DIRECTORY_GRACE_MS` (milliseconds, default 1800000) per app; raise it if outages
+are common and the risk is acceptable, lower it for stricter control. Never use "keep forever" as the setting. Anything else (`invalid_client`, a bad secret) is thrown by the kit and surfaces as a 500; fix the configuration.
 
 Worst case for a disabled teacher with the directory reachable: 10 minutes (trap 6). Back-channel logout is out of scope.
 

@@ -84,7 +84,9 @@ The kit reads the `DIRECTORY_*` variables from `process.env` itself. `server.js`
 ## 4. Schema (additive)
 
 Add to `db.js`, called from `initDb()` after `appDb.exec(...)` (line 246-258, next to `ensureStudentsStatusColumn()`). `CREATE TABLE IF NOT EXISTS` cannot add columns to an
-existing table, so check and `ALTER`, the same way `ensureStudentsStatusColumn` does:
+existing table, so check and `ALTER`, the same way `ensureStudentsStatusColumn` does. Kawalan Kelas has no `meta.schema_version` (checked: nothing in the repo reads or seeds one), so there is no version gate to get wrong:
+`ensureDirectoryColumns()` runs **unconditionally on every boot**, for fresh and existing databases alike (a fresh database gets the full table from the DDL, and the checks then find nothing to add). Do not wrap it
+in a version or "first run" test; keep it idempotent. If a version row is ever introduced, it must be written after this function succeeds, never seeded ahead of it.
 
 ```js
 async function hasColumn(table, column) {
@@ -112,7 +114,7 @@ async function ensureDirectoryColumns() {
 }
 ```
 
-and in `sweepExpired()` (line 263) add `await appDb.run('DELETE FROM directory_pending WHERE expires_at <= ?', [t])`.
+and in `sweepExpired()` (line 263) add `await appDb.run('DELETE FROM directory_pending WHERE expires_at <= ?', [t])`. `savePending` below also prunes on every insert and caps the table, so the sweep is only a backstop.
 
 `directory_sub` is 40 characters wide because the directory's `users.sub` is `VARCHAR(40)`. `refresh_token_enc` and `id_token_enc` hold AES-GCM ciphertext (below), not raw tokens.
 Existing rows get NULL everywhere, so the change is invisible in `local` mode.
@@ -152,7 +154,13 @@ import { decrypt, encrypt, newToken, sha256Hex } from '../lib/secrets.js'
 const iso = (t = Date.now()) => new Date(t).toISOString()
 const SHADOW_HASH = '!directory'            // not a valid PHC string: password login can never match it (trap 11)
 
+export const PENDING_MAX = 1000             // refuse new sign-ins beyond this many live pending rows
+
+/** Throws `{ capacity: true }` when too many live rows exist; the route answers 503. */
 export async function savePending(pending) {
+  await appDb.run('DELETE FROM directory_pending WHERE expires_at <= ?', [iso()])       // prune on every insert
+  const { n } = await appDb.get('SELECT COUNT(*) AS n FROM directory_pending')
+  if (n >= PENDING_MAX) throw Object.assign(new Error('directory_pending full'), { capacity: true })
   const id = newToken(32)
   await appDb.run('INSERT INTO directory_pending (id, pending, expires_at) VALUES (?, ?, ?)', [
     sha256Hex(id), encrypt(JSON.stringify(pending), directoryKey()), iso(Date.now() + 10 * 60 * 1000),
@@ -240,8 +248,9 @@ import { config } from '../config.js'
 import { dir } from '../lib/directory.js'
 import { DirectoryError } from '../lib/directory-client.js'
 import { sha256Hex } from '../lib/secrets.js'
-import { sessionTtlMs, setSessionCookie } from '../middleware/auth.js'
+import { clientIp, sessionTtlMs, setSessionCookie } from '../middleware/auth.js'
 import { logAudit } from '../queries/audit.js'
+import { createRateLimiter } from '../lib/rate-limit.js'
 import * as q from '../queries/auth.js'
 import * as dq from '../queries/directory.js'
 
@@ -250,12 +259,24 @@ const COOKIE = { httpOnly: true, secure: config.cookieSecure, sameSite: 'Lax', p
 const oidc = new Hono()
 const fail = (c, code) => c.redirect(`/log-masuk?error=${code}`)
 
+// `GET /start` is unauthenticated and inserts a directory_pending row on every hit. Rate limit it per IP with the existing
+// lib/rate-limit.js (createRateLimiter: check / hit, the same pattern as routes/passkeys.js) and count every hit.
+// savePending also prunes expired rows and refuses past PENDING_MAX live rows (503).
+const startLimiter = createRateLimiter({ limit: 20, windowMs: 15 * 60 * 1000 })
+
 oidc.get('/start', async (c) => {
+  const ipKey = `oidc-start:${clientIp(c)}`
+  const lim = startLimiter.check(ipKey)
+  if (lim.limited) {
+    return c.json({ detail: `Terlalu banyak cubaan. Cuba lagi dalam ${Math.max(1, Math.ceil(lim.retryAfterMs / 60000))} minit.` }, 429)
+  }
+  startLimiter.hit(ipKey)
   try {
     const { url, pending } = await dir.start({ next: c.req.query('next') })
     setCookie(c, PENDING, await dq.savePending(pending), { ...COOKIE, maxAge: 600 })
     return c.redirect(url)
   } catch (e) {
+    if (e?.capacity) return c.json({ detail: 'Sistem sibuk. Cuba lagi sebentar lagi.' }, 503)
     if (e instanceof DirectoryError) return fail(c, e.code === 'unreachable' ? 'unreachable' : 'failed')
     throw e
   }
@@ -308,8 +329,11 @@ if (config.authMode === 'directory') {
   app.route('/api/auth/oidc', oidc)
   for (const p of [
     '/api/auth/login', '/api/auth/2fa/*', '/api/auth/password', '/api/auth/passkey/*',
-    '/api/security', '/api/security/*', '/api/accounts', '/api/accounts/*', '/api/owner/transfer',
+    '/api/security', '/api/security/*', '/api/owner/transfer',
   ]) app.all(p, gone)
+  // /api/accounts: only the read-only list stays. The owner's audit page loads it (useAccounts('') in AuditPage.jsx line 61) to fill the actor filter.
+  // Hono's '/api/accounts/*' also matches '/api/accounts' itself, so decide by method and exact path inside one middleware.
+  app.use('/api/accounts/*', (c, next) => (c.req.method === 'GET' && c.req.path.replace(/\/+$/, '') === '/api/accounts' ? next() : gone(c)))
 }
 // then the existing: app.route('/api/auth/passkey', passkeyLogin) ... as today
 ```
@@ -396,6 +420,12 @@ auth.post('/logout', async (c) => {
 
 `dir.logout` never throws because of the directory (it returns `revoked: false` with a URL built from the issuer); the `catch` covers a local fault such as a bad key.
 
+**Why `/api/accounts` is not blocked outright.** `frontend/src/pages/owner/AuditPage.jsx` (line 61) calls `useAccounts('')`, which is `GET /api/accounts`, to fill the "Pengguna" actor dropdown and to feed
+`OwnerTools`. A blanket `app.all('/api/accounts*', gone)` would make that call 404 and break the owner's audit page. So in directory mode `GET /api/accounts` (the list, still behind `requireFull` and
+`requireRole(...ADMIN_ROLES)`; it returns only id, username, name, role and status flags, no secrets) keeps working, while every other method and path under `/api/accounts`
+(create, edit, reset password, reset security) answer 404 `directory_mode`. The AccountsPage UI is replaced by the redirect in section 8 step 6, so nobody reaches the write paths from the SPA.
+The matching frontend change (hiding the transfer tool) is in section 8, step 7.
+
 `GET /api/auth/me` (line 79): no change needed. The SPA learns the mode from `GET /api/auth/mode`.
 
 ### `routes/owner.js`
@@ -456,6 +486,9 @@ React 19 + react-router. Server mode is learned from `GET /api/auth/mode` (runti
 5. `frontend/src/components/layout/AdminShell.jsx` (line 18): the "Akaun" item opens `${directoryUrl}/pentadbiran/pengguna` in directory mode instead of `/akaun`.
 6. `frontend/src/routes.jsx`: `/keselamatan` and `/akaun` redirect to the directory in directory mode (a tiny `ExternalRedirect` component that calls `window.location.replace(url)`).
    Nothing else in the route table changes: `entryFor`, `homeFor` and `Protected` already work on `me.role`.
+7. `frontend/src/pages/owner/AuditPage.jsx`: in `OwnerTools` (line 138) the second card (the "transfer" card with `KeyRound`, its button and `<TransferDialog ... />`) must not show in directory mode, because
+   `POST /api/owner/transfer` answers 404 there. Read `useAuthMode().data?.mode` and render that card and the dialog only when it is not `'directory'`; leave the backup card as it is. The actor filter needs no change:
+   `GET /api/accounts` stays readable (section 5, route guards).
 
 ## 9. Moving the existing accounts (the import)
 

@@ -76,7 +76,10 @@ export const getDir = () => (client ??= createDirectoryClient())     // reads DI
 ## 4. Schema (additive)
 
 `db.js` already says where migrations go: `SCHEMA_VERSION = 1` (line 259) and the comment in `initDb()` (line 268): "read meta.schema_version, apply ALTERs for each newer version, then bump it."
-Set `SCHEMA_VERSION = 2` and add:
+Set `SCHEMA_VERSION = 2`, but **do not gate the migration on the stored version**. `initDb()` seeds `meta.schema_version` with `INSERT OR IGNORE ... String(SCHEMA_VERSION)` (line 267), so a brand-new
+database (staging, a fresh deploy, and `tests/helpers.js`, which runs `initDb()` on `:memory:`) is seeded with `'2'` straight away. A guard such as `if (Number(value) < 2) migrateToV2()` would then never run on it,
+and `directory_sub`, the session columns and `directory_pending` would never be created. Instead `migrateToV2()` runs on **every boot**, is idempotent (column checks, `CREATE TABLE IF NOT EXISTS`), and the
+version row is set to `'2'` only after it has succeeded. Add to `db.js`:
 
 ```js
 async function hasColumn(table, column) {
@@ -93,7 +96,10 @@ async function migrateToV2() {
       await db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_directory_sub ON users (directory_sub)')
     }
   }
-  if (mysql) await db.run('ALTER TABLE users MODIFY username VARCHAR(32) NOT NULL')   // directory usernames are up to 32 characters; Laporan's MySQL column is VARCHAR(24)
+  if (mysql) {   // directory usernames are up to 32 characters; Laporan's MySQL column is VARCHAR(24)
+    const [col] = await db.all("SHOW COLUMNS FROM users LIKE 'username'")
+    if (!/varchar\(32\)/i.test(col.Type)) await db.run('ALTER TABLE users MODIFY username VARCHAR(32) NOT NULL')
+  }
   for (const [col, type] of [['refresh_token_enc', 'TEXT'], ['id_token_enc', 'TEXT'], ['checked_at', 'VARCHAR(32)'], ['unreachable_since', 'VARCHAR(32)']]) {
     if (!(await hasColumn('sessions', col))) await db.run(`ALTER TABLE sessions ADD COLUMN ${col} ${type}`)
   }
@@ -104,40 +110,70 @@ async function migrateToV2() {
   )
 }
 
-// in initDb(), where the comment about migrations is (it runs after the meta row is seeded):
-const { value } = await db.get('SELECT value FROM meta WHERE name = ?', ['schema_version'])
-if (Number(value) < 2) {
-  await migrateToV2()
-  await db.run('UPDATE meta SET value = ? WHERE name = ?', ['2', 'schema_version'])
-}
+// in initDb(), where the "Future migrations" comment is (after the meta row is seeded, before ensureStudentsStatusColumn()):
+await migrateToV2()                                                    // unconditional: safe on fresh and existing databases
+await db.run('UPDATE meta SET value = ? WHERE name = ?', [String(SCHEMA_VERSION), 'schema_version'])   // existing DBs go '1' -> '2'; fresh ones are already '2'
 ```
+
+Result: a fresh database is created by the DDL, seeded `'2'`, and `migrateToV2()` adds the directory columns and table; an existing version-1 database gets the same additions and its row moves to `'2'`;
+a second boot changes nothing. In both cases `schema_version` is `2` and the columns exist, which is what CUTOVER.md checks. The one-time `hasColumn` and `SHOW COLUMNS` reads on each boot are cheap.
 
 The MySQL `MODIFY` keeps the column's NOT NULL and UNIQUE index (an index on a widened VARCHAR is fine). SQLite has no length limit. Laporan's own forms still validate `USERNAME_RE = /^[a-z0-9.]{3,24}$/` (`schemas/accounts.js` line 4)
 but in directory mode usernames come from the directory (`a-z0-9._`, 3 to 32), so the DB must accept them. `refresh_token_enc` and `id_token_enc` hold AES-GCM ciphertext, never raw tokens.
 Existing rows get NULL, so `local` mode does not notice.
 
 Also prune pending rows: in `auth/sessions.js` `pruneExpiredSessions` (line 94), add `await db.run('DELETE FROM directory_pending WHERE expires_at <= ?', [new Date().toISOString()])` (it already runs at boot and every 6 hours from `server.js`).
+`savePending` below also prunes and caps the table on every insert, so the 6-hourly sweep is only a backstop.
 
 ## 5. New server code
 
 ### `auth/directory.js` (new): tokens, pending, shadow users
 
-The refresh and id tokens are encrypted with the key Laporan already has for TOTP: `encryptSecret` / `decryptSecret` in `auth/totp.js` (lines 31 and 38, `v1:<iv>:<tag>:<ct>`, `APP_SECRET_KEY`).
+The refresh and id tokens and the pending payload are encrypted with a key **derived** from `APP_SECRET_KEY` for this purpose only, the same design as Kawalan's `kk-directory-v1`, so a bug or leak
+involving the TOTP key does not expose directory tokens (and the reverse). `APP_SECRET_KEY` is read the same way `auth/totp.js` `secretKey()` reads it (32 bytes, base64; `hasSecretKey()` already guards boot).
+The ciphertext format is the same `v1:<iv>:<tag>:<ct>` as `encryptSecret` (`auth/totp.js` lines 31 and 38), with a different key.
 
 ```js
 // auth/directory.js — pending sign-ins, directory tokens on sessions, shadow users.
-import { createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
 import { db } from '../db.js'
-import { decryptSecret, encryptSecret } from './totp.js'
 import { ROLES } from './permissions.js'
 
 const iso = (t = Date.now()) => new Date(t).toISOString()
 const hash = (s) => createHash('sha256').update(s).digest('hex')
 const SHADOW_HASH = '!directory'            // not a valid PHC string: password login can never match it (trap 11)
+export const PENDING_MAX = 1000             // refuse new sign-ins beyond this many live pending rows
 
+// Directory key: HKDF-SHA256 of APP_SECRET_KEY with a fixed salt and a purpose string, so it is independent of the TOTP key.
+let cachedKey
+function directoryKey() {
+  if (cachedKey) return cachedKey
+  const root = Buffer.from(process.env.APP_SECRET_KEY ?? '', 'base64')
+  if (root.length !== 32) throw new Error('APP_SECRET_KEY must be 32 random bytes, base64-encoded (openssl rand -base64 32)')
+  return (cachedKey = Buffer.from(hkdfSync('sha256', root, Buffer.from('laporan-directory-salt-v1'), 'laporan-directory-v1', 32)))
+}
+function seal(plain) {                      // "v1:<iv>:<tag>:<ct>", base64url, AES-256-GCM
+  const iv = randomBytes(12)
+  const c = createCipheriv('aes-256-gcm', directoryKey(), iv)
+  const enc = Buffer.concat([c.update(plain, 'utf8'), c.final()])
+  return ['v1', iv, c.getAuthTag(), enc].map((p) => (typeof p === 'string' ? p : p.toString('base64url'))).join(':')
+}
+function open(stored) {
+  const [v, iv, tag, enc] = String(stored).split(':')
+  if (v !== 'v1' || !iv || !tag || !enc) throw new Error('bad directory ciphertext')
+  const d = createDecipheriv('aes-256-gcm', directoryKey(), Buffer.from(iv, 'base64url'))
+  d.setAuthTag(Buffer.from(tag, 'base64url'))
+  return Buffer.concat([d.update(Buffer.from(enc, 'base64url')), d.final()]).toString('utf8')
+}
+
+/** Throws `{ capacity: true }` when too many live rows exist; the caller answers 503. */
 export async function savePending(pending) {
+  const now = iso()
+  await db.run('DELETE FROM directory_pending WHERE expires_at <= ?', [now])        // prune on every insert
+  const { n } = await db.get('SELECT COUNT(*) AS n FROM directory_pending')
+  if (n >= PENDING_MAX) throw Object.assign(new Error('directory_pending full'), { capacity: true })
   const id = randomBytes(32).toString('base64url')
-  await db.run('INSERT INTO directory_pending (id, pending, expires_at) VALUES (?, ?, ?)', [hash(id), encryptSecret(JSON.stringify(pending)), iso(Date.now() + 10 * 60 * 1000)])
+  await db.run('INSERT INTO directory_pending (id, pending, expires_at) VALUES (?, ?, ?)', [hash(id), seal(JSON.stringify(pending)), iso(Date.now() + 10 * 60 * 1000)])
   return id
 }
 
@@ -149,7 +185,7 @@ export async function takePending(id) {
     if (!row) return null
     await tx.run('DELETE FROM directory_pending WHERE id = ?', [hash(id)])
     if (Date.parse(row.expires_at) <= Date.now()) return null
-    try { return JSON.parse(decryptSecret(row.pending)) } catch { return null }
+    try { return JSON.parse(open(row.pending)) } catch { return null }
   })
 }
 
@@ -157,13 +193,13 @@ export async function takePending(id) {
 export const saveTokens = (tokenHash, { refreshToken, idToken }, at = Date.now()) =>
   db.run(
     'UPDATE sessions SET refresh_token_enc = ?, id_token_enc = COALESCE(?, id_token_enc), checked_at = ?, unreachable_since = NULL WHERE token_hash = ?',
-    [refreshToken ? encryptSecret(refreshToken) : null, idToken ? encryptSecret(idToken) : null, iso(at), tokenHash],
+    [refreshToken ? seal(refreshToken) : null, idToken ? seal(idToken) : null, iso(at), tokenHash],
   )
 
 export async function getTokens(tokenHash) {
   const r = await db.get('SELECT refresh_token_enc, id_token_enc FROM sessions WHERE token_hash = ?', [tokenHash])
-  const open = (v) => { try { return v ? decryptSecret(v) : null } catch { return null } }
-  return { refreshToken: open(r?.refresh_token_enc), idToken: open(r?.id_token_enc) }
+  const tryOpen = (v) => { try { return v ? open(v) : null } catch { return null } }
+  return { refreshToken: tryOpen(r?.refresh_token_enc), idToken: tryOpen(r?.id_token_enc) }
 }
 
 export const markUnreachable = (tokenHash, since, retryInMs, recheckMs) =>
@@ -219,6 +255,7 @@ import * as dq from '../auth/directory.js'
 import { getDir } from '../lib/directory.js'
 import { DirectoryError } from '../lib/directory-client.js'
 import { clientIp } from '../lib/client-ip.js'
+import { isLimited, recordFailure } from '../middleware/rateLimit.js'
 import { logActivity } from '../queries/activity.js'
 import { setLastLogin } from '../queries/users.js'
 import { setSessionCookie } from './auth.js'
@@ -228,12 +265,20 @@ const COOKIE = { httpOnly: true, secure: process.env.NODE_ENV === 'production', 
 const oidc = new Hono()
 const fail = (c, code) => c.redirect(`/?error=${code}`)
 
+// `GET /start` is unauthenticated and writes a directory_pending row on every hit, so it is rate limited per IP with the
+// existing middleware/rateLimit.js (in-memory counters: isLimited / recordFailure, 20 per IP per 15 minutes, which is
+// ample for a person and stops a loop). Every hit is recorded, not only failures. savePending also prunes expired rows and
+// refuses past PENDING_MAX live rows (503).
 oidc.get('/start', async (c) => {
+  const key = { scope: 'oidc-start', ip: clientIp(c) }
+  if (isLimited(key)) return c.json({ detail: 'terlalu_banyak_percubaan' }, 429)
+  recordFailure(key)
   try {
     const { url, pending } = await getDir().start({ next: c.req.query('next') })
     setCookie(c, PENDING, await dq.savePending(pending), { ...COOKIE, maxAge: 600 })
     return c.redirect(url)
   } catch (e) {
+    if (e?.capacity) return c.json({ detail: 'sibuk' }, 503)
     if (e instanceof DirectoryError) return fail(c, e.code === 'unreachable' ? 'unreachable' : 'failed')
     throw e
   }
@@ -383,11 +428,13 @@ A key outside `ROLES` is refused by `upsertFromClaims` and by `directoryRecheck`
 ## 7. The `legacy_id` link
 
 `claims.legacy_id` is the old `users.id` that the import recorded. `upsertFromClaims` links the row with that id **once**, then keys on `directory_sub`. Rows that point at users keep working with no update:
-`reports.reporter_id`, `report_history.actor_id`, `activity_log.actor_id` (and `report_idempotency.user_id`). These are `ON DELETE SET NULL`, with the name copied beside them (`reporter_name`, `actor_name`),
+`reports.reporter_id`, `report_history.actor_id` and `activity_log.actor_id`. These are `ON DELETE SET NULL`, with the name copied beside them (`reporter_name`, `actor_name`),
 which is why account deletion has to stay off in directory mode (`DELETE /api/accounts/:id` is in the guard list): deleting a shadow row would orphan a teacher's reports.
+`report_idempotency.user_id` is different: a plain `INTEGER NOT NULL` with no foreign key (`db.js` lines 122 and 240). It is not nulled on delete, it just keeps the old id, which is
+why keeping `users.id` stable (the legacy link) matters and why nothing needs updating.
 
 Hazard: if an old row is **not** linked (a leftover set to "Abaikan", or someone never imported), that username's first sign-in finds the name taken and ends at `/?error=account_conflict`. Resolve the leftover with
-"Pautkan ke..." or "Cipta akaun baharu" in the directory (they record the legacy id); do not create the user by hand in Pengguna.
+"Pautkan ke..." or "Cipta akaun baharu" in the directory (they record the legacy id); do not create the user by hand in Pengguna. "Pautkan ke..." answers 409 when the target directory user, or the legacy id, is already linked to another row (`routes/admin/imports.js` in the directory repo); pick the right target or leave the row.
 
 ## 8. Frontend
 
@@ -416,7 +463,7 @@ React 19 + react-router, strings in `frontend/src/strings/ms.js`. The mode is le
    `${directoryUrl}/keselamatan` and `${directoryUrl}/pentadbiran/pengguna`. `pentadbir` (owner page) and `rekod` stay.
 5. `frontend/src/components/ProfileMenu.jsx`: the "Keselamatan akaun" link (line 48) points to `${directoryUrl}/keselamatan` as an `<a>`; hide the `needsSecure` warning (line 16) in directory mode (the directory nudges for a passkey itself);
    add a "Laman utama" item to `${directoryUrl}/`. The logout button (line 55) already calls `logout.mutate()`; the new `onSuccess` follows the redirect.
-6. `frontend/src/components/AppShell.jsx` (line 11): the Akaun nav item opens the directory in directory mode.
+6. `frontend/src/components/AppShell.jsx` (line 11, the `/akaun` link; verified against `e02cd2d`): the Akaun nav item opens the directory in directory mode.
 7. `FirstLoginModal` (`frontend/src/components/FirstLoginModal.jsx`) is never triggered (`stage` is always `full`, `mustChangePassword` is 0); leave it.
 8. Add a directory-mode case to `frontend/src/App.test.jsx`: anon shows the Akaun Sekolah button.
 
