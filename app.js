@@ -10,7 +10,7 @@ import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { BODY_LIMIT, BUNDLE_BODY_LIMIT, config } from './config.js'
-import { ApiError } from './lib/errors.js'
+import { ApiError, ERRORS } from './lib/errors.js'
 import { loadSession } from './middleware/auth.js'
 import auth from './routes/auth.js'
 import interaction from './routes/interaction.js'
@@ -54,13 +54,24 @@ app.use('/api/*', async (c, next) => {
 
 // CSRF, layer 1: hono/csrf (form-like content types). Layer 2: any non-GET request must not come from a
 // foreign Origin, whatever its content type (hono/csrf skips application/json — Kawalan Kelas DECISIONS).
-app.use('/api/*', csrf({ origin: (origin) => config.allowedOrigins.includes(origin) }))
+// hono/csrf throws a plain-text 403; turn only its own refusal (thrown before next) into { detail, code } JSON.
+const csrfLayer = csrf({ origin: (origin) => config.allowedOrigins.includes(origin) })
+const csrfRefused = (c) => c.json({ detail: ERRORS.csrf.detail, code: 'csrf' }, 403)
+app.use('/api/*', async (c, next) => {
+  let passed = false
+  try {
+    await csrfLayer(c, async () => { passed = true; await next() })
+  } catch (err) {
+    if (!passed && err instanceof HTTPException && err.status === 403) return csrfRefused(c)
+    throw err
+  }
+})
 app.use('/api/*', async (c, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
     const origin = c.req.header('origin')
     const site = c.req.header('sec-fetch-site')
     if ((origin && !config.allowedOrigins.includes(origin)) || site === 'cross-site') {
-      return c.json({ detail: 'Permintaan ditolak.', code: 'csrf' }, 403)
+      return csrfRefused(c)
     }
   }
   await next()

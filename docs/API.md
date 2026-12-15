@@ -34,6 +34,7 @@ SPEC references in brackets.
 | `not_authenticated` | 401 | Sesi anda telah tamat. Sila log masuk semula. |
 | `wrong_stage` | 403 | Lengkapkan langkah log masuk dahulu. |
 | `forbidden` | 403 | Anda tiada akses ke halaman ini. |
+| `csrf` | 403 | Permintaan ditolak. (cross-site or form-like non-GET without an allowed Origin) |
 | `not_found` | 404 | Tidak dijumpai. |
 | `bad_credentials` | 401 | Nama pengguna atau kata laluan salah. |
 | `locked_out` | 429 | Terlalu banyak percubaan. Cuba lagi selepas 15 minit. |
@@ -67,6 +68,7 @@ SPEC references in brackets.
 | `bundle_corrupt` | 400 | Fail import rosak atau kod import salah. |
 | `bundle_already_imported` | 409 | Fail ini sudah diimport. |
 | `leftover_resolved` | 409 | Rekod ini sudah diselesaikan. |
+| `credential_write_refused` | 409 | Kelayakan akaun ini tidak boleh diganti oleh import. Muat semula dan cuba lagi. (import merge: the target account is not `origin = 'import'`, so its credentials are not replaced — D-IMP-1) |
 | `name_taken` | 409 | Nama ini sudah digunakan. |
 | `invalid_name` | 422 | Nama tidak boleh kosong. |
 | `invalid_role` | 422 | Peranan tidak sah. |

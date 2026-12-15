@@ -253,3 +253,7 @@ Single-flight works per refresh token inside one process. If an app runs more th
 
 ### D-CLI-1 — Grace period on directory outage (W5, from the T15 review)
 SPEC trap 7 says only `invalid_grant` ends an app session. The client guides add `DIRECTORY_GRACE_MS` (default 30 min): if every recheck since `unreachable_since` failed as `unreachable` for longer than this, the app ends the session. Reason: otherwise a teacher disabled during a directory outage keeps access indefinitely. Configurable per app; a successful recheck clears `unreachable_since`. Documented in CLIENT_GUIDE §5.
+
+### D-API-4 — CSRF refusals are JSON; import credential refusal code (final fixes, orchestrator)
+- `hono/csrf` throws a plain-text `403 Forbidden`. `app.js` now catches only that refusal (thrown before `next`) and answers `403 { detail: "Permintaan ditolak.", code: "csrf" }`, the same body as the Origin/Sec-Fetch-Site layer. Errors from downstream handlers are re-thrown unchanged. `csrf` is added to `lib/errors.js` and the API.md §0 table (it was already used by layer 2 but not listed).
+- `credential_write_refused` (409) is added to the table: the import merge's guarded credential write (`WHERE origin = 'import'`) changed no row (D-IMP-1).
