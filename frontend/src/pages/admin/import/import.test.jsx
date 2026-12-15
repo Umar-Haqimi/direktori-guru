@@ -48,11 +48,11 @@ const previewBody = {
   ],
 }
 
-async function reachPreview(user, routes) {
+async function reachPreview(user, routes, appId = 'kawalan-kelas', appLabel = 'Kawalan Kelas') {
   const calls = mockFetch({ 'GET /admin/apps': apps, 'GET /admin/imports': { items: [] }, ...routes })
   wrap(<ImportPage />)
-  await screen.findByRole('option', { name: 'Kawalan Kelas' })
-  await user.selectOptions(screen.getByLabelText('Aplikasi'), 'kawalan-kelas')
+  await screen.findByRole('option', { name: appLabel })
+  await user.selectOptions(screen.getByLabelText('Aplikasi'), appId)
   await user.click(screen.getByRole('button', { name: /Kod import baharu/ }))
   await screen.findByTestId('import-code')
   return calls
@@ -74,6 +74,25 @@ describe('ImportPage', () => {
     expect(calls.find((c) => c.key === 'POST /admin/imports/codes').body).toEqual({ clientId: 'kawalan-kelas' })
   })
 
+
+  it('shows the Laporan export command with its own script', async () => {
+    const user = userEvent.setup()
+    await reachPreview(user, codeRoute, 'laporan', 'Laporan Bulanan')
+    expect(screen.getByTestId('export-command')).toHaveTextContent(
+      'IMPORT_CODE=CODE123 node scripts/export-laporan.js --out /tmp/laporan.bundle',
+    )
+  })
+
+  it('shows a neutral instruction, not an invented command, for an app without a known script', async () => {
+    const user = userEvent.setup()
+    const extra = { items: [...apps.items, { id: 4, clientId: 'baru', name: 'Aplikasi Baru', isDirectory: false }] }
+    await reachPreview(user, { ...codeRoute, 'GET /admin/apps': extra }, 'baru', 'Aplikasi Baru')
+    expect(screen.queryByTestId('export-command')).toBeNull()
+    expect(screen.getByTestId('export-unknown')).toHaveTextContent(/IMPORT_CODE ditetapkan kepada kod di atas/)
+    expect(document.body.textContent).not.toMatch(/node scripts\//)
+    expect(document.body.textContent).not.toContain('export-baru.js')
+    expect(screen.getByTestId('import-code')).toHaveTextContent('CODE123')
+  })
   it('uploads a bundle and shows preview counts and outcome labels', async () => {
     const user = userEvent.setup()
     const calls = await reachPreview(user, { ...codeRoute, 'POST /admin/imports/preview': previewBody })
