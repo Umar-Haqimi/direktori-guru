@@ -72,3 +72,4 @@ A task **owning** a stub file replaces its body but keeps the exported names/sig
 | T15 | merged (W5; 1 retry — Laporan v2 migration skipped on fresh DB, accounts guard, /start limits) |
 | T16 | merged (W5; 1 retry — log-hygiene and prod-boot secret coverage) |
 | T18 | merged (W6; 1 retry — made-up export script fallback in the import page) |
+| Phase 5 | acceptance verified (11 PASS, 2 not verifiable here, 0 FAIL) |

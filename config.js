@@ -44,6 +44,8 @@ function load() {
     }
     if (!e.ISSUER.startsWith('https://')) throw new Error('ISSUER must be an https:// URL in production.')
     if (!e.ORIGIN.startsWith('https://')) throw new Error('ORIGIN must be an https:// URL in production.')
+    // SPEC trap 3: passkeys are bound to RP_ID. A parent domain (umarh.my) would let every sibling site use them.
+    if (e.RP_ID !== new URL(e.ORIGIN).hostname) throw new Error(`RP_ID must equal the ORIGIN host in production (${new URL(e.ORIGIN).hostname}).`)
   }
 
   const appSecret = Buffer.from(e.APP_SECRET ?? DEV_SECRET, 'base64')

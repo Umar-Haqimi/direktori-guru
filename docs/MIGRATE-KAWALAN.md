@@ -510,7 +510,7 @@ Do this inside the freeze window (CUTOVER.md); the data it exports must not chan
    If the script is not in the image yet, `docker cp scripts/export-kawalan-kelas.js <container>:/app/scripts/` first (it must sit in `/app` so `mysql2` resolves).
 4. **Upload, preview, confirm.** Get the file out: `cat /tmp/kawalan-kelas.bundle` and paste it into "Atau tampal kandungan fail", or `docker cp <container>:/tmp/kawalan-kelas.bundle .` and choose it
    under "Fail .bundle". Press "Semak fail": the preview lists each teacher as Baharu, Dipautkan, Digabungkan or Perlu semakan. Check the counts against the number the script printed, then "Sahkan import".
-   The import page shows a command line with `scripts/export-for-directory.js`; that name is out of date: use `scripts/export-kawalan-kelas.js` as above (D-IMP-1).
+   The import page shows the same `scripts/export-kawalan-kelas.js` command with the code filled in.
 5. **Leftovers.** Import → "Lihat baki". Reasons: "Nama berbeza", "Nama pengguna tidak sah", "Pendua". For each: "Pautkan ke..." (an existing directory user), "Cipta akaun baharu" (keeps the imported
    password and TOTP; choose a valid username), or "Abaikan" (no directory account; that teacher cannot sign in until an admin links them). Also read the summary: "Aplikasi pengesah berubah" lists
    teachers who must be told that their authenticator now follows the other app's source.

@@ -486,8 +486,8 @@ Do this inside the freeze window (CUTOVER.md); the data it exports must not chan
    (and `APP_DB_ALLOW_PUBLIC_KEY_RETRIEVAL=true` only on a private network without TLS). It refuses to overwrite an existing file, only reads, and exports no passkeys, backup codes or sessions.
    Laporan has no "disabled" flag, so every user is exported as active. If the script is not in the image yet, `docker cp scripts/export-laporan.js <container>:/app/scripts/` first (it must sit in `/app` so `mysql2` resolves).
 4. **Upload, preview, confirm.** `cat /tmp/laporan.bundle` and paste it into "Atau tampal kandungan fail", or `docker cp <container>:/tmp/laporan.bundle .` and choose it under "Fail .bundle". "Semak fail":
-   each teacher is Baharu, Dipautkan, Digabungkan or Perlu semakan. Compare the counts with the number the script printed, then "Sahkan import". The import page shows a command line with
-   `scripts/export-for-directory.js`; that name is out of date: use `scripts/export-laporan.js` as above (D-IMP-1).
+   each teacher is Baharu, Dipautkan, Digabungkan or Perlu semakan. Compare the counts with the number the script printed, then "Sahkan import". The import page shows the same
+   `scripts/export-laporan.js` command with the code filled in.
 5. **Leftovers.** Import → "Lihat baki". Reasons: "Nama berbeza", "Nama pengguna tidak sah" (Laporan usernames may be as short as 3 characters and contain dots; the directory wants 3 to 32 of `a-z0-9._`), "Pendua".
    For each: "Pautkan ke..." (an existing directory user, for example the same person already imported from Kawalan Kelas under another username), "Cipta akaun baharu" (keeps the imported password and TOTP; choose a valid username), or "Abaikan".
    Read the summary too: "Aplikasi pengesah berubah" lists teachers who also exist in Kawalan Kelas and whose authenticator now follows the other source, and "Kata laluan yang dikekalkan" says which password won

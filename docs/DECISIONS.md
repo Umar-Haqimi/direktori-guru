@@ -257,3 +257,18 @@ SPEC trap 7 says only `invalid_grant` ends an app session. The client guides add
 ### D-API-4 — CSRF refusals are JSON; import credential refusal code (final fixes, orchestrator)
 - `hono/csrf` throws a plain-text `403 Forbidden`. `app.js` now catches only that refusal (thrown before `next`) and answers `403 { detail: "Permintaan ditolak.", code: "csrf" }`, the same body as the Origin/Sec-Fetch-Site layer. Errors from downstream handlers are re-thrown unchanged. `csrf` is added to `lib/errors.js` and the API.md §0 table (it was already used by layer 2 but not listed).
 - `credential_write_refused` (409) is added to the table: the import merge's guarded credential write (`WHERE origin = 'import'`) changed no row (D-IMP-1).
+
+### D-SEC-9 — Production refuses a too-wide RP_ID (Phase 5, orchestrator)
+`config.js` now refuses to boot in production unless `RP_ID` equals the `ORIGIN` host (SPEC trap 3: `RP_ID=umarh.my` would let every `*.umarh.my` site request assertions for these passkeys).
+
+### D-SEC-10 — CSP allows inline styles (recorded at Phase 5)
+`app.js` sends `style-src 'self' 'unsafe-inline'`, not `'self'` only (SPEC §6): the toast library (sonner) injects a `<style>` element at runtime. Scripts stay `'self'` only. Revisit if the toast library is replaced.
+
+### D-ROLE-1 — Notes recorded at Phase 5
+- A `requires_2fa` role in an **inactive** app does not force 2FA (`lib/roles.js`; tested in `tests/auth/stages.test.js`).
+- SPEC trap 1 names `tests/oidc-roles.test.js`; the P0 role-isolation tests live in `tests/oidc/flow.test.js` and the P0 admin-authorisation tests in `tests/admin/users/roles.test.js`.
+
+### D-OPEN-1 — Open questions for the owner (Phase 5)
+1. **2FA for passkey holders.** A `requires_2fa` user (including directory admins) who has a passkey but no TOTP gets a `full` session from a password alone (`amr ['pwd']`). This follows F4/F11 ("neither TOTP nor a passkey") but not SPEC §2.1 ("TOTP enabled **or sign in with** a passkey"). Options: require the passkey as the second step for these users; force TOTP setup; or have admin routes require `amr` with `otp`/`hwk`. Not changed: it reworks merged sign-in behaviour (T8) and the stage contract.
+2. **D-CLI-1 grace period** (30 min outage → app sessions end) deviates from trap 7. Needs owner sign-off, or set `DIRECTORY_GRACE_MS` very high.
+3. **D-GAP-1** owner transfer through the API.

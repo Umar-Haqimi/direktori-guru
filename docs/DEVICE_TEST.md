@@ -63,6 +63,7 @@ Use a **fresh browser profile** (or private window) per run so no earlier sessio
 | 1.13 | Teacher C opens an app tile or an app link | *Tiada akses* page with *Kembali ke …* link; no loop | | |
 | 1.14 | Add the site to the Home Screen / revisit after Safari restart | Session behaves (14-day session survives; no blank page) | | |
 | 1.15 | Rotate to landscape and back | Layout holds; nothing cut off | | |
+| 1.16 | Disable teacher A in *Pentadbiran* while signed in on this phone | Phone is signed out of the directory at once; both apps sign A out within 10 minutes | | |
 
 ## 2. Android Chrome
 
